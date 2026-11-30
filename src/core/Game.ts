@@ -19,7 +19,8 @@ export class Game {
   private readonly performanceMonitor: PerformanceMonitor
 
   constructor(canvas: HTMLCanvasElement) {
-    this.engine = new Engine(canvas, true, { ...GameConfig.engine })
+    // 4th arg `true` enables native devicePixelRatio so mobile screens render razor-sharp HD
+    this.engine = new Engine(canvas, true, { ...GameConfig.engine }, true)
 
     const scene = new Scene(this.engine)
     scene.clearColor.set(
