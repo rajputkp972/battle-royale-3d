@@ -11,6 +11,7 @@ import { Camera } from '../player/Camera'
 import { Lighting } from './Lighting'
 import { TerrainSystem } from './terrain/TerrainSystem'
 import { GrassSystem } from './vegetation/GrassSystem'
+import { TreeSystem } from './vegetation/TreeSystem'
 import type { GraphicsQuality } from '../core/GameConfig'
 import { GraphicsPresets } from '../core/GameConfig'
 
@@ -30,6 +31,7 @@ export class World {
   private readonly lighting: Lighting
   private readonly terrain: TerrainSystem
   private readonly grass: GrassSystem
+  private readonly trees: TreeSystem
 
   constructor(scene: Scene) {
     this.scene = scene
@@ -38,6 +40,7 @@ export class World {
     this.camera = new Camera(scene)
     this.camera.setHeightQuery((x, z) => this.terrain.getHeightAt(x, z))
     this.grass = new GrassSystem(scene, (x, z) => this.terrain.getHeightAt(x, z))
+    this.trees = new TreeSystem(scene, (x, z) => this.terrain.getHeightAt(x, z))
   }
 
   build(): void {
@@ -62,6 +65,7 @@ export class World {
     const preset = GraphicsPresets[quality]
     this.lighting.setShadowsEnabled(preset.shadowsEnabled)
     this.grass.setQuality(quality)
+    this.trees.setQuality(quality)
   }
 
   private applySkyAndFog(): void {
@@ -236,4 +240,5 @@ export class World {
     mat.specularColor = new Color3(0.08, 0.08, 0.08)
     return mat
   }
-}
+      }
+      
