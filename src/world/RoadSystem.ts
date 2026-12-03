@@ -31,7 +31,7 @@ export class RoadSystem {
 
     const roadMat = new StandardMaterial('islandAsphaltMat', scene)
     roadMat.diffuseTexture = this.roadTex
-    roadMat.diffuseColor = new Color3(0.95, 0.95, 0.98)
+    roadMat.diffuseColor = new Color3(0.42, 0.44, 0.48)
     roadMat.specularColor = new Color3(0.08, 0.08, 0.08)
     roadMat.zOffset = -2
 
