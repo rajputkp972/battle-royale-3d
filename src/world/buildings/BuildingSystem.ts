@@ -10,6 +10,7 @@ import {
   Vector3,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
+import { AssetManager } from '../../core/AssetManager'
 
 interface Opening {
   start: number
@@ -121,11 +122,60 @@ export class BuildingSystem {
     this.runwayMesh = Mesh.MergeMeshes(runwayParts, true, true) ?? (runwayParts[0] as Mesh)
     this.runwayMesh.material = runwayMat
     this.runwayMesh.isPickable = false
+
+    void this.loadGlbBuildings(scene)
   }
 
-  setQuality(quality: GraphicsQuality): void {
-    const q = quality.toLowerCase()
-    this.containersMesh.setEnabled(q !== 'low')
+  setQuality(_quality: GraphicsQuality): void {
+    // Keep all buildings and cover containers visible across LOW/MEDIUM/HIGH for fair gameplay
+    this.containersMesh.setEnabled(true)
+  }
+
+  private async loadGlbBuildings(scene: Scene): Promise<void> {
+    const assets = AssetManager.forScene(scene)
+    const folder = '/assets/buildings/'
+
+    const placements: Array<{
+      file: string
+      x: number
+      z: number
+      rotY: number
+      targetHeight: number
+    }> = [
+      // Watchtowers (Command HQ corners, East Village entrance, Airfield)
+      { file: 'watchtower.glb', x: 32, z: 32, rotY: -0.78, targetHeight: 9.5 },
+      { file: 'watchtower.glb', x: -32, z: -32, rotY: 2.35, targetHeight: 9.5 },
+      { file: 'watchtower.glb', x: 362, z: -42, rotY: 0.4, targetHeight: 9.5 },
+      { file: 'watchtower.glb', x: -228, z: -298, rotY: 1.2, targetHeight: 9.5 },
+
+      // Chalet houses (house_1.glb)
+      { file: 'house_1.glb', x: 52, z: -18, rotY: -1.57, targetHeight: 7.5 },
+      { file: 'house_1.glb', x: 356, z: 12, rotY: 1.57, targetHeight: 7.5 },
+      { file: 'house_1.glb', x: 454, z: -12, rotY: -1.57, targetHeight: 7.5 },
+
+      // Classic houses (house_2.glb)
+      { file: 'house_2.glb', x: -52, z: 16, rotY: 1.57, targetHeight: 6.8 },
+      { file: 'house_2.glb', x: 358, z: -12, rotY: 1.57, targetHeight: 6.8 },
+      { file: 'house_2.glb', x: 452, z: 18, rotY: -1.57, targetHeight: 6.8 },
+
+      // Town house buildings (building_1.glb)
+      { file: 'building_1.glb', x: 52, z: 20, rotY: -1.57, targetHeight: 9.0 },
+      { file: 'building_1.glb', x: 0, z: 352, rotY: 0, targetHeight: 9.0 },
+      { file: 'building_1.glb', x: -265, z: -312, rotY: 0.25, targetHeight: 9.0 },
+    ]
+
+    await Promise.all(
+      placements.map((p) => {
+        const gy = this.getHeightAt(p.x, p.z) - 0.15
+        return assets.placeModel(
+          folder,
+          p.file,
+          new Vector3(p.x, gy, p.z),
+          p.rotY,
+          { targetHeight: p.targetHeight, fixPbrMaterials: true },
+        )
+      }),
+    )
   }
 
   private addWorldBox(
@@ -521,52 +571,4 @@ export class BuildingSystem {
     wood: Mesh[],
     runway: Mesh[],
   ): void {
-    const startX = -325
-    const startZ = -328
-    const endX = -205
-    const endZ = -298
-    const segs = 16
-    const angle = Math.atan2(endZ - startZ, endX - startX)
-
-    for (let i = 0; i < segs; i++) {
-      const t = (i + 0.5) / segs
-      const sx = startX + (endX - startX) * t
-      const sz = startZ + (endZ - startZ) * t
-      const sy = Math.max(0.85, this.getHeightAt(sx, sz) + 0.22)
-      this.addWorldBox(
-        scene,
-        runway,
-        `runwaySeg_${i}`,
-        8.2,
-        0.55,
-        17,
-        new Vector3(sx, sy, sz),
-        -angle,
-      )
-    }
-
-    this.addEnterableHouse(scene, walls, floors, roofs, wood, -285, -284, 15, 11, 2, -angle)
-    this.addEnterableHouse(scene, walls, floors, roofs, wood, -245, -274, 15, 11, 2, -angle)
-
-    const atcY = this.getHeightAt(-215, -275)
-    this.addWorldBox(scene, walls, 'atcTower', 7, 14, 7, new Vector3(-215, atcY + 6.0, -275))
-    this.addWorldBox(scene, roofs, 'atcRoof', 9.5, 1.2, 9.5, new Vector3(-215, atcY + 13.5, -275))
-  }
-
-  private buildCommandHqCompound(
-    scene: Scene,
-    walls: Mesh[],
-    roofs: Mesh[],
-    wood: Mesh[],
-  ): void {
-    const gy = this.getHeightAt(0, 0)
-    this.addWorldBox(scene, walls, 'hqWallNW', 28, 3.0, 0.6, new Vector3(-24, gy + 0.9, -38))
-    this.addWorldBox(scene, walls, 'hqWallNE', 28, 3.0, 0.6, new Vector3(24, gy + 0.9, -38))
-    this.addWorldBox(scene, walls, 'hqWallSW', 28, 3.0, 0.6, new Vector3(-24, gy + 0.9, 38))
-    this.addWorldBox(scene, walls, 'hqWallSE', 28, 3.0, 0.6, new Vector3(24, gy + 0.9, 38))
-
-    this.addWorldBox(scene, roofs, 'hqNorthGateRoof', 14, 0.5, 4.5, new Vector3(0, gy + 4.8, -38))
-    this.addWorldBox(scene, walls, 'hqNGateP1', 0.7, 5.2, 0.7, new Vector3(-6.4, gy + 2.2, -39.6))
-    this.addWorldBox(scene, walls, 'hqNGateP2', 0.7, 5.2, 0.7, new Vector3(6.4, gy + 2.2, -39.6))
-    this.addWorldBox(scene, walls, 'hqNGateP3', 0.7, 5.2, 0.7, new Vector3(-6.4, gy + 2.2, -36.4))
-    this.addWorldBox(scene, walls, 'hqNGateP4', 0.7, 5.2, 0.7, new Vector3(6
+    const st
