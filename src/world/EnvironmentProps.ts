@@ -74,21 +74,21 @@ export class EnvironmentProps {
       targetHeight: number
       foliage?: boolean
     }> = [
-      // Medium Rocks (rock_1.glb) - HQ outskirts, riverbanks, village
-      { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 2.4 },
-      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 2.8 },
-      { file: 'rock_1.glb', x: 252, z: 22, rotY: 0.9, targetHeight: 2.6 },
-      { file: 'rock_1.glb', x: 332, z: -24, rotY: 2.5, targetHeight: 2.5 },
-      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 2.2 },
-      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 2.7 },
+      // Medium & Large Boulders (rock_1.glb) - alag-alag size
+      { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 4.5 },
+      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 7.2 },
+      { file: 'rock_1.glb', x: 252, z: 22, rotY: 0.9, targetHeight: 5.8 },
+      { file: 'rock_1.glb', x: 332, z: -24, rotY: 2.5, targetHeight: 8.0 },
+      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 4.0 },
+      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 6.5 },
 
-      // Resource Rocks (rock_2.glb) - lightweight cover boulders
-      { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 1.9 },
-      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 2.1 },
-      { file: 'rock_2.glb', x: 248, z: -22, rotY: 1.4, targetHeight: 2.0 },
-      { file: 'rock_2.glb', x: 336, z: 20, rotY: 0.2, targetHeight: 1.8 },
-      { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 2.2 },
-      { file: 'rock_2.glb', x: -255, z: -308, rotY: 1.6, targetHeight: 2.0 },
+      // Cover Rocks (rock_2.glb) - chhote se bade mix size
+      { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 3.5 },
+      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 5.5 },
+      { file: 'rock_2.glb', x: 248, z: -22, rotY: 1.4, targetHeight: 4.2 },
+      { file: 'rock_2.glb', x: 336, z: 20, rotY: 0.2, targetHeight: 6.8 },
+      { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 5.0 },
+      { file: 'rock_2.glb', x: -255, z: -308, rotY: 1.6, targetHeight: 7.5 },
 
       // Flower Bushes (bush_1.glb) - roadside & compound edges
       { file: 'bush_1.glb', x: 18, z: -44, rotY: 0.5, targetHeight: 1.5, foliage: true },
@@ -321,5 +321,5 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-        }
-          
+      }
+      
