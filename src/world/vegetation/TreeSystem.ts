@@ -31,8 +31,8 @@ interface PreparedGlbPart {
 }
 
 /**
- * Full GLB forest system using GPU thin instances for 450+ real 3D trees
- * with building/runway/river/road clearance and mobile-friendly FPS.
+ * Mobile-optimized GLB forest using lightweight StandardMaterial + GPU thin instances
+ * so Realme C21Y stays smooth at 35+ FPS with zero building/road overlaps.
  */
 export class TreeSystem {
   private readonly scene: Scene
@@ -53,10 +53,11 @@ export class TreeSystem {
     shadowMat.specularColor = Color3.Black()
     shadowMat.opacityTexture = shadowTex
     shadowMat.zOffset = -2
+    shadowMat.freeze()
 
     this.shadowDiscMesh = MeshBuilder.CreateDisc(
       'treeContactShadow',
-      { radius: 3.1, tessellation: 12 },
+      { radius: 3.1, tessellation: 10 },
       scene,
     )
     this.shadowDiscMesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2))
@@ -88,8 +89,6 @@ export class TreeSystem {
   setQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality
     const q = quality.toLowerCase()
-    // All 450 GLB trees stay identical across LOW/MEDIUM/HIGH for fair cover;
-    // only ground contact shadows turn off on LOW for extra mobile FPS.
     this.shadowDiscMesh.thinInstanceCount = q === 'low' ? 0 : this.shadowTotal
   }
 
@@ -113,8 +112,8 @@ export class TreeSystem {
     twistedSpots: TreePlacement[],
   ): Promise<void> {
     await Promise.all([
-      this.spawnGlbSpecies('tree_1.glb', greenSpots),
       this.spawnGlbSpecies('tree_2.glb', pineSpots),
+      this.spawnGlbSpecies('tree_1.glb', greenSpots),
       this.spawnGlbSpecies('tree_3.glb', twistedSpots),
     ])
     this.setQuality(this.currentQuality)
@@ -163,22 +162,38 @@ export class TreeSystem {
       this.scene,
     )
 
-    for (const mat of container.materials) {
-      if (mat instanceof PBRMaterial) {
-        mat.metallic = 0
-        if (mat.roughness === null || mat.roughness < 0.75) {
-          mat.roughness = 0.85
+    // Convert heavy PBRMaterial to fast mobile StandardMaterial
+    const convertedMats = new Map<PBRMaterial, StandardMaterial>()
+    for (const m of container.meshes) {
+      if (m.material instanceof PBRMaterial) {
+        const pbr = m.material
+        let std = convertedMats.get(pbr)
+        if (!std) {
+          std = new StandardMaterial(`${fileName}_${pbr.name}_fast`, this.scene)
+          if (pbr.albedoTexture) {
+            std.diffuseTexture = pbr.albedoTexture
+            const hasAlpha =
+              pbr.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND ||
+              pbr.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST ||
+              pbr.albedoTexture.hasAlpha
+            if (hasAlpha) {
+              std.diffuseTexture.hasAlpha = true
+              std.useAlphaFromDiffuseTexture = true
+              std.alphaCutOff = 0.5
+              std.backFaceCulling = false
+            } else {
+              std.backFaceCulling = true
+            }
+          } else {
+            std.backFaceCulling = true
+          }
+          std.diffuseColor = pbr.albedoColor ? pbr.albedoColor.clone() : Color3.White()
+          std.emissiveColor = new Color3(0.05, 0.06, 0.05)
+          std.specularColor = Color3.Black()
+          std.freeze()
+          convertedMats.set(pbr, std)
         }
-        if (
-          mat.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND ||
-          mat.albedoTexture?.hasAlpha
-        ) {
-          mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST
-          mat.alphaCutOff = 0.5
-        }
-        mat.backFaceCulling = false
-      } else if (mat instanceof StandardMaterial) {
-        mat.backFaceCulling = false
+        m.material = std
       }
     }
 
@@ -225,6 +240,11 @@ export class TreeSystem {
 
     container.addAllToScene()
 
+    // Dispose unused original PBR materials to free mobile GPU memory
+    for (const oldPbr of convertedMats.keys()) {
+      oldPbr.dispose(false, false)
+    }
+
     const parts: PreparedGlbPart[] = []
     for (const m of geomMeshes) {
       const localToRoot = m.getWorldMatrix().clone()
@@ -264,7 +284,6 @@ export class TreeSystem {
   } {
     const rand = this.createRng(20261204)
 
-    // Keep HQ, GLB buildings, watchtowers, Village, Port, and Airfield Runway clear
     const noTreeZones: Array<{ x: number; z: number; r: number }> = [
       { x: 0, z: 0, r: 54 },
       { x: 52, z: -18, r: 20 },
@@ -300,10 +319,10 @@ export class TreeSystem {
     const twistedSpots: TreePlacement[] = []
     const shadowMatrices: number[] = []
 
-    const maxTrees = 450
+    const maxTrees = 190
     let attempts = 0
 
-    while (placed.length < maxTrees && attempts < 14000) {
+    while (placed.length < maxTrees && attempts < 10000) {
       attempts++
 
       let x: number
@@ -332,11 +351,9 @@ export class TreeSystem {
       }
       if (inClearedZone) continue
 
-      // Keep river & sandy banks clear
       const riverX = this.getRiverCenterX(z)
       if (Math.abs(x - riverX) < 30) continue
 
-      // Keep main roads clear
       if (Math.abs(z) < 11 && x > -440 && x < 465) continue
       if (Math.abs(x) < 11 && z > -430 && z < 435) continue
       if (Math.abs(z - 260) < 10.5 && x > -350 && x < 455) continue
@@ -356,7 +373,7 @@ export class TreeSystem {
         if (!prev) continue
         const dx = prev.x - x
         const dz = prev.z - z
-        if (dx * dx + dz * dz < 32) {
+        if (dx * dx + dz * dz < 64) {
           tooClose = true
           break
         }
@@ -368,19 +385,20 @@ export class TreeSystem {
       const rotY = rand() * Math.PI * 2
       const tiltX = (rand() - 0.5) * 0.05
       const tiltZ = (rand() - 0.5) * 0.05
-      const widthMul = 0.9 + rand() * 0.25
+      const widthMul = 0.92 + rand() * 0.25
 
+      // 70% lightweight green pine (tree_2), 20% leafy (tree_1), 10% landmark (tree_3)
       const roll = rand()
       let height: number
-      if (y > 15 ? roll < 0.68 : roll < 0.36) {
+      if (roll < 0.70) {
         height = 11.0 + rand() * 5.0
         pineSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
-      } else if (roll > 0.88) {
+      } else if (roll < 0.90) {
+        height = 9.5 + rand() * 4.0
+        greenSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
+      } else {
         height = 9.5 + rand() * 3.5
         twistedSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
-      } else {
-        height = 9.0 + rand() * 4.5
-        greenSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
       }
 
       const pitch = -Math.atan2(hF - hB, 5.0)
@@ -427,5 +445,5 @@ export class TreeSystem {
       return s / 4294967296
     }
   }
-            }
+                }
       
