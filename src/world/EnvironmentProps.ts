@@ -11,6 +11,7 @@ import {
   VertexBuffer,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../core/GameConfig'
+import { AssetManager } from '../core/AssetManager'
 
 export class EnvironmentProps {
   private readonly getHeightAt: (x: number, z: number) => number
@@ -52,11 +53,80 @@ export class EnvironmentProps {
 
     this.barrelsMesh = props.barrels
     this.barrelsMesh.material = barrelMat
+
+    void this.loadGlbProps(scene)
   }
 
-  setQuality(quality: GraphicsQuality): void {
-    const q = quality.toLowerCase()
-    this.barrelsMesh.setEnabled(q !== 'low')
+  setQuality(_quality: GraphicsQuality): void {
+    // Keep tactical cover barrels visible across LOW/MEDIUM/HIGH for fair gameplay
+    this.barrelsMesh.setEnabled(true)
+  }
+
+  private async loadGlbProps(scene: Scene): Promise<void> {
+    const assets = AssetManager.forScene(scene)
+    const folder = '/assets/environment/'
+
+    const placements: Array<{
+      file: string
+      x: number
+      z: number
+      rotY: number
+      targetHeight: number
+      foliage?: boolean
+    }> = [
+      // Medium Rocks (rock_1.glb) - HQ outskirts, riverbanks, village
+      { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 2.4 },
+      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 2.8 },
+      { file: 'rock_1.glb', x: 252, z: 22, rotY: 0.9, targetHeight: 2.6 },
+      { file: 'rock_1.glb', x: 332, z: -24, rotY: 2.5, targetHeight: 2.5 },
+      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 2.2 },
+      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 2.7 },
+
+      // Resource Rocks (rock_2.glb) - lightweight cover boulders
+      { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 1.9 },
+      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 2.1 },
+      { file: 'rock_2.glb', x: 248, z: -22, rotY: 1.4, targetHeight: 2.0 },
+      { file: 'rock_2.glb', x: 336, z: 20, rotY: 0.2, targetHeight: 1.8 },
+      { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 2.2 },
+      { file: 'rock_2.glb', x: -255, z: -308, rotY: 1.6, targetHeight: 2.0 },
+
+      // Flower Bushes (bush_1.glb) - roadside & compound edges
+      { file: 'bush_1.glb', x: 18, z: -44, rotY: 0.5, targetHeight: 1.5, foliage: true },
+      { file: 'bush_1.glb', x: -18, z: 44, rotY: 2.2, targetHeight: 1.6, foliage: true },
+      { file: 'bush_1.glb', x: 44, z: -10, rotY: 1.0, targetHeight: 1.4, foliage: true },
+      { file: 'bush_1.glb', x: -46, z: 8, rotY: 2.7, targetHeight: 1.5, foliage: true },
+      { file: 'bush_1.glb', x: 262, z: 16, rotY: 0.3, targetHeight: 1.5, foliage: true },
+      { file: 'bush_1.glb', x: 346, z: -16, rotY: 1.9, targetHeight: 1.6, foliage: true },
+      { file: 'bush_1.glb', x: 392, z: 22, rotY: 0.8, targetHeight: 1.4, foliage: true },
+      { file: 'bush_1.glb', x: 424, z: -16, rotY: 2.4, targetHeight: 1.5, foliage: true },
+
+      // Small Plants & Flowers (plant_1.glb) - ground detail near paths & houses
+      { file: 'plant_1.glb', x: 15, z: -42, rotY: 0.2, targetHeight: 0.9, foliage: true },
+      { file: 'plant_1.glb', x: -16, z: -43, rotY: 1.5, targetHeight: 0.85, foliage: true },
+      { file: 'plant_1.glb', x: 16, z: 43, rotY: 2.6, targetHeight: 0.9, foliage: true },
+      { file: 'plant_1.glb', x: 46, z: -22, rotY: 0.9, targetHeight: 0.85, foliage: true },
+      { file: 'plant_1.glb', x: 266, z: -14, rotY: 1.8, targetHeight: 0.9, foliage: true },
+      { file: 'plant_1.glb', x: 350, z: 14, rotY: 3.1, targetHeight: 0.85, foliage: true },
+      { file: 'plant_1.glb', x: 398, z: -12, rotY: 0.6, targetHeight: 0.9, foliage: true },
+      { file: 'plant_1.glb', x: 416, z: 24, rotY: 2.1, targetHeight: 0.85, foliage: true },
+    ]
+
+    await Promise.all(
+      placements.map((p) => {
+        const gy = this.getHeightAt(p.x, p.z) - 0.1
+        return assets.placeModel(
+          folder,
+          p.file,
+          new Vector3(p.x, gy, p.z),
+          p.rotY,
+          {
+            targetHeight: p.targetHeight,
+            fixPbrMaterials: true,
+            useAlphaTestForFoliage: p.foliage === true,
+          },
+        )
+      }),
+    )
   }
 
   private getRiverCenterX(z: number): number {
@@ -251,5 +321,5 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-      }
-        
+        }
+          
