@@ -11,10 +11,11 @@ import {
   VertexBuffer,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
+import { AssetManager } from '../../core/AssetManager'
 
 /**
  * Smooth-shaded 3D forest system with bark/leaf textures, forked branches,
- * ground contact shadows, river/road clearance, and 60 FPS mobile budget.
+ * ground contact shadows, building/runway/river/road clearance, and GLB hero trees.
  */
 export class TreeSystem {
   private readonly getHeightAt: (x: number, z: number) => number
@@ -157,7 +158,7 @@ export class TreeSystem {
     this.oakTrunkMesh.material = barkMat
     this.oakTrunkMesh.alwaysSelectAsActiveMesh = true
 
-    // 4. Smooth-Shaded Multi-Cluster Leafy Canopy (UV spheres = smooth organic shading, no hard triangles)
+    // 4. Smooth-Shaded Multi-Cluster Leafy Canopy
     const leafClusters: Mesh[] = []
     const clusterSpecs: Array<{ x: number; y: number; z: number; r: number }> = [
       { x: 0.0, y: 5.65, z: 0.0, r: 1.75 },
@@ -211,6 +212,8 @@ export class TreeSystem {
     this.pineTotal = counts.pine
     this.oakTotal = counts.oak
     this.shadowTotal = counts.shadows
+
+    void this.loadGlbTrees(scene)
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -226,7 +229,6 @@ export class TreeSystem {
     this.shadowDiscMesh.thinInstanceCount = q === 'low' ? 0 : this.shadowTotal
   }
 
-  /** Testing ke liye current active tree aur shadow count return karta hai */
   getTreeCounts(): {
     pine: number
     oak: number
@@ -243,12 +245,77 @@ export class TreeSystem {
     }
   }
 
+  private async loadGlbTrees(scene: Scene): Promise<void> {
+    const assets = AssetManager.forScene(scene)
+    const folder = '/assets/environment/'
+
+    // Mobile-safe hero GLB trees placed clear of roads, rivers, buildings, and runway
+    const placements: Array<{
+      file: string
+      x: number
+      z: number
+      rotY: number
+      targetHeight: number
+    }> = [
+      // Green Trees (tree_1.glb - lightweight 118 KB)
+      { file: 'tree_1.glb', x: 68, z: -32, rotY: 0.4, targetHeight: 10.5 },
+      { file: 'tree_1.glb', x: -68, z: -28, rotY: 1.8, targetHeight: 11.2 },
+      { file: 'tree_1.glb', x: 68, z: 36, rotY: 2.5, targetHeight: 10.0 },
+      { file: 'tree_1.glb', x: -65, z: 34, rotY: 0.9, targetHeight: 11.5 },
+      { file: 'tree_1.glb', x: 245, z: -32, rotY: 1.4, targetHeight: 10.8 },
+      { file: 'tree_1.glb', x: 342, z: 34, rotY: 2.9, targetHeight: 10.2 },
+
+      // Pine Trees (tree_2.glb - tall pines)
+      { file: 'tree_2.glb', x: -74, z: -18, rotY: 0.6, targetHeight: 13.0 },
+      { file: 'tree_2.glb', x: 76, z: -18, rotY: 2.1, targetHeight: 12.2 },
+      { file: 'tree_2.glb', x: 240, z: 34, rotY: 1.1, targetHeight: 13.5 },
+      { file: 'tree_2.glb', x: 340, z: -38, rotY: 2.7, targetHeight: 12.5 },
+      { file: 'tree_2.glb', x: -45, z: 330, rotY: 0.3, targetHeight: 13.0 },
+
+      // Twisted Trees (tree_3.glb - landmark trees)
+      { file: 'tree_3.glb', x: 36, z: -64, rotY: 0.8, targetHeight: 11.0 },
+      { file: 'tree_3.glb', x: -36, z: 64, rotY: 2.3, targetHeight: 11.5 },
+      { file: 'tree_3.glb', x: 248, z: 42, rotY: 1.6, targetHeight: 10.5 },
+      { file: 'tree_3.glb', x: 468, z: 18, rotY: 3.0, targetHeight: 11.8 },
+    ]
+
+    await Promise.all(
+      placements.map((t) => {
+        const gy = this.getHeightAt(t.x, t.z) - 0.15
+        return assets.placeModel(
+          folder,
+          t.file,
+          new Vector3(t.x, gy, t.z),
+          t.rotY,
+          {
+            targetHeight: t.targetHeight,
+            fixPbrMaterials: true,
+            useAlphaTestForFoliage: true,
+          },
+        )
+      }),
+    )
+  }
+
   private getRiverCenterX(z: number): number {
     return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
   }
 
   private populateForest(): { pine: number; oak: number; shadows: number } {
     const rand = this.createRng(20261201)
+
+    // No-tree clearance zones: HQ, all GLB buildings/watchtowers, Village, Port, Airfield Runway
+    const noTreeZones: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 52 },          // Command HQ compound
+      { x: 52, z: -18, r: 18 },       // HQ house_1
+      { x: -52, z: 16, r: 18 },       // HQ house_2
+      { x: 52, z: 20, r: 18 },        // HQ building_1
+      { x: 32, z: 32, r: 14 },        // HQ watchtower NE
+      { x: -32, z: -32, r: 14 },      // HQ watchtower SW
+      { x: 405, z: 0, r: 74 },        // East Village + GLB houses + watchtower
+      { x: 0, z: 382, r: 64 },        // South Supply Port + containers + building_1
+      { x: -265, z: -305, r: 78 },    // NorthWest Airfield + Runway + ATC + watchtower
+    ]
 
     const groves: Array<{ x: number; z: number; radius: number }> = [
       { x: -120, z: -110, radius: 95 },
@@ -274,7 +341,7 @@ export class TreeSystem {
     const oakColors: number[] = []
     const shadowMatrices: number[] = []
 
-    const maxTrees = 560
+    const maxTrees = 540
     let attempts = 0
 
     while (placed.length < maxTrees && attempts < 14000) {
@@ -295,17 +362,26 @@ export class TreeSystem {
         z = (rand() - 0.5) * 1140
       }
 
-      // Keep Command HQ courtyard clear
-      if (Math.hypot(x, z) < 48) continue
+      // Skip all buildings, compounds, watchtowers, and airfield runway
+      let inClearedZone = false
+      for (let zIdx = 0; zIdx < noTreeZones.length; zIdx++) {
+        const zone = noTreeZones[zIdx]
+        if (!zone) continue
+        if (Math.hypot(x - zone.x, z - zone.z) < zone.r) {
+          inClearedZone = true
+          break
+        }
+      }
+      if (inClearedZone) continue
 
       // Keep East Valley River & sandy banks completely clear of trees
       const riverX = this.getRiverCenterX(z)
       if (Math.abs(x - riverX) < 28) continue
 
       // Keep main highways clear of trees
-      if (Math.abs(z) < 8.5 && x > -440 && x < 465) continue
-      if (Math.abs(x) < 8.5 && z > -430 && z < 435) continue
-      if (Math.abs(z - 260) < 8.0 && x > -350 && x < 455) continue
+      if (Math.abs(z) < 9.5 && x > -440 && x < 465) continue
+      if (Math.abs(x) < 9.5 && z > -430 && z < 435) continue
+      if (Math.abs(z - 260) < 9.0 && x > -350 && x < 455) continue
 
       const y = this.getHeightAt(x, z)
       if (y < 2.2 || y > 44) continue
@@ -324,7 +400,7 @@ export class TreeSystem {
         if (!prev) continue
         const dx = prev.x - x
         const dz = prev.z - z
-        if (dx * dx + dz * dz < 22) {
+        if (dx * dx + dz * dz < 24) {
           tooClose = true
           break
         }
@@ -467,7 +543,7 @@ export class TreeSystem {
     return tex
   }
 
-  private createOakLeafTexture(scene: Scene): DynamicTexture {
+    private createOakLeafTexture(scene: Scene): DynamicTexture {
     const tex = new DynamicTexture('oakLeafDynTex', { width: 256, height: 256 }, scene, true)
     const ctx = tex.getContext()
     ctx.fillStyle = '#2c5c24'
@@ -537,5 +613,4 @@ export class TreeSystem {
       return s / 4294967296
     }
   }
-      }
-      
+  }
