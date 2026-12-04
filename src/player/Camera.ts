@@ -22,6 +22,9 @@ export class Camera {
       new Vector3(0, 6, 0),
       scene,
     )
+    // Tighter depth range eliminates distant water/terrain z-fighting on mobile GPUs
+    this.camera.minZ = 0.8
+    this.camera.maxZ = 1800
     this.camera.lowerRadiusLimit = 4
     this.camera.upperRadiusLimit = 140
     this.camera.lowerBetaLimit = 0.12
@@ -91,7 +94,7 @@ export class Camera {
       return d
     }
 
-    // 3x3 D-Pad: Up, Left, Center(2x Speed), Right, Down
+    // 3x3 D-Pad: Up, Left, Center(Speed), Right, Down
     pad.appendChild(emptyCell())
     pad.appendChild(
       makeBtn('↑', (on) => {
@@ -213,5 +216,4 @@ export class Camera {
     }
     this.camera.dispose()
   }
-        }
-        
+                                 }
