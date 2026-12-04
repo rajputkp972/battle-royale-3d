@@ -8,6 +8,7 @@ import {
   StandardMaterial,
   Texture,
   Vector3,
+  VertexData,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
 import { AssetManager } from '../../core/AssetManager'
@@ -50,7 +51,6 @@ export class BuildingSystem {
     wallMat.emissiveColor = new Color3(0.2, 0.18, 0.16)
     wallMat.specularColor = new Color3(0.05, 0.05, 0.05)
 
-    // Bright light-grey concrete slab so 2nd-floor ceiling ("beech ki chhat") is clearly visible
     const floorMat = new StandardMaterial('buildingConcreteFloorMat', scene)
     floorMat.diffuseColor = new Color3(0.84, 0.82, 0.78)
     floorMat.emissiveColor = new Color3(0.18, 0.18, 0.17)
@@ -82,13 +82,14 @@ export class BuildingSystem {
     containerMat.specularColor = new Color3(0.12, 0.12, 0.12)
 
     const runwayTex = new Texture('/assets/textures/asphalt.jpg', scene)
-    runwayTex.uScale = 2
-    runwayTex.vScale = 2
+    runwayTex.wrapU = Texture.WRAP_ADDRESSMODE
+    runwayTex.wrapV = Texture.WRAP_ADDRESSMODE
     const runwayMat = new StandardMaterial('airfieldRunwayMat', scene)
     runwayMat.diffuseTexture = runwayTex
-    runwayMat.diffuseColor = new Color3(0.36, 0.38, 0.42)
+    runwayMat.diffuseColor = new Color3(0.55, 0.57, 0.6)
     runwayMat.emissiveColor = new Color3(0.08, 0.08, 0.09)
     runwayMat.specularColor = new Color3(0.05, 0.05, 0.05)
+    runwayMat.backFaceCulling = false
     runwayMat.zOffset = -2
 
     const wallParts: Mesh[] = []
@@ -127,7 +128,6 @@ export class BuildingSystem {
   }
 
   setQuality(_quality: GraphicsQuality): void {
-    // Keep all buildings and cover containers visible across LOW/MEDIUM/HIGH for fair gameplay
     this.containersMesh.setEnabled(true)
   }
 
@@ -142,26 +142,26 @@ export class BuildingSystem {
       rotY: number
       targetHeight: number
     }> = [
-      // Watchtowers (Command HQ corners, East Village entrance, Airfield)
-      { file: 'watchtower.glb', x: 32, z: 32, rotY: -0.78, targetHeight: 17.5 },
-      { file: 'watchtower.glb', x: -32, z: -32, rotY: 2.35, targetHeight: 17.5 },
-      { file: 'watchtower.glb', x: 362, z: -42, rotY: 0.4, targetHeight: 17.5 },
-      { file: 'watchtower.glb', x: -228, z: -298, rotY: 1.2, targetHeight: 17.5 },
+      // Watchtowers (balanced sniper tower height, clear of runway)
+      { file: 'watchtower.glb', x: 32, z: 32, rotY: -0.78, targetHeight: 14.0 },
+      { file: 'watchtower.glb', x: -32, z: -32, rotY: 2.35, targetHeight: 14.0 },
+      { file: 'watchtower.glb', x: 362, z: -42, rotY: 0.4, targetHeight: 14.0 },
+      { file: 'watchtower.glb', x: -228, z: -286, rotY: 1.2, targetHeight: 14.0 },
 
-      // Chalet houses (house_1.glb)
-      { file: 'house_1.glb', x: 52, z: -18, rotY: -1.57, targetHeight: 7.5 },
-      { file: 'house_1.glb', x: 356, z: 12, rotY: 1.57, targetHeight: 7.5 },
-      { file: 'house_1.glb', x: 454, z: -12, rotY: -1.57, targetHeight: 7.5 },
+      // Chalet houses (house_1.glb - realistic 2-story scale)
+      { file: 'house_1.glb', x: 52, z: -18, rotY: -1.57, targetHeight: 10.0 },
+      { file: 'house_1.glb', x: 356, z: 16, rotY: 1.57, targetHeight: 10.0 },
+      { file: 'house_1.glb', x: 454, z: -16, rotY: -1.57, targetHeight: 10.0 },
 
       // Classic houses (house_2.glb)
-      { file: 'house_2.glb', x: -52, z: 16, rotY: 1.57, targetHeight: 6.8 },
-      { file: 'house_2.glb', x: 358, z: -12, rotY: 1.57, targetHeight: 6.8 },
-      { file: 'house_2.glb', x: 452, z: 18, rotY: -1.57, targetHeight: 6.8 },
+      { file: 'house_2.glb', x: -52, z: 18, rotY: 1.57, targetHeight: 9.2 },
+      { file: 'house_2.glb', x: 358, z: -16, rotY: 1.57, targetHeight: 9.2 },
+      { file: 'house_2.glb', x: 452, z: 20, rotY: -1.57, targetHeight: 9.2 },
 
-      // Town house buildings (building_1.glb)
-      { file: 'building_1.glb', x: 52, z: 20, rotY: -1.57, targetHeight: 9.0 },
-      { file: 'building_1.glb', x: 0, z: 352, rotY: 0, targetHeight: 9.0 },
-      { file: 'building_1.glb', x: -265, z: -312, rotY: 0.25, targetHeight: 9.0 },
+      // Town house buildings (building_1.glb - full 3-story scale, clear of roads & runway)
+      { file: 'building_1.glb', x: 52, z: 22, rotY: -1.57, targetHeight: 13.5 },
+      { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5 },
+      { file: 'building_1.glb', x: -265, z: -286, rotY: 0.25, targetHeight: 13.5 },
     ]
 
     await Promise.all(
@@ -279,9 +279,8 @@ export class BuildingSystem {
       curZ = op.end
     }
     this.addLocalBox(ctx, ctx.walls, x1, yStart, curZ, x2, yEnd, zEnd)
-  }
-
-  private addEnterableHouse(
+      }
+        private addEnterableHouse(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -318,10 +317,8 @@ export class BuildingSystem {
     const wt = 0.28
     const f1Top = 3.35
 
-    // Ground floor slab + deep plinth foundation so hillside houses never float
     this.addLocalBox(ctx, floors, -hw - 0.15, -plinthDepth, -hd - 0.15, hw + 0.15, 0.2, hd + 0.15)
 
-    // Ground floor exterior walls with wide doors & windows
     const winX = Math.max(1.8, hw * 0.54)
     this.addWallZ(ctx, -hd + wt * 0.5, wt, -hw, hw, 0.2, f1Top, [
       { start: -winX - 0.65, end: -winX + 0.65, bottom: 1.05, top: 2.3 },
@@ -346,13 +343,11 @@ export class BuildingSystem {
       { start: winZ - 0.6, end: winZ + 0.6, bottom: 1.05, top: 2.3 },
     ])
 
-    // Left room partition wall (keeps center hall open for staircase)
     const partX = -hw * 0.32
     this.addWallX(ctx, partX, 0.2, -hd + wt, hd - wt, 0.2, f1Top, [
       { start: -0.8, end: 0.8, bottom: 0.2, top: 2.45 },
     ])
 
-    // Indoor wooden crates
     this.addLocalBox(ctx, wood, -hw + 0.5, 0.2, -hd + 0.5, -hw + 1.45, 1.05, -hd + 1.45)
     this.addLocalBox(ctx, wood, partX - 1.1, 0.2, hd - 1.3, partX - 0.2, 0.95, hd - 0.45)
 
@@ -362,7 +357,6 @@ export class BuildingSystem {
       const f2FloorY = 3.65
       const f2Top = 6.75
 
-      // Wide central-right staircase visible directly through front & back doors
       const stairX1 = 0.75
       const stairX2 = 2.45
       const stairZ1 = -hd * 0.48
@@ -377,23 +371,19 @@ export class BuildingSystem {
         const sy2 = 0.2 + (f2FloorY - 0.2) * t1
         this.addLocalBox(ctx, wood, stairX1, sy2 - 0.26, sz1, stairX2, sy2, sz2)
       }
-      // Wooden stair side rails so staircase structure stands out clearly
       this.addLocalBox(ctx, wood, stairX1 - 0.1, 0.2, stairZ1, stairX1, 1.1, stairZ1 + 0.25)
       this.addLocalBox(ctx, wood, stairX2, 0.2, stairZ1, stairX2 + 0.1, 1.1, stairZ1 + 0.25)
 
-      // Solid 2nd-floor concrete slab ("beech ki chhat") with stairwell opening
       this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.05, f2FloorY, hd)
       this.addLocalBox(ctx, floors, stairX2 + 0.05, f1Top, -hd, hw, f2FloorY, hd)
       this.addLocalBox(ctx, floors, stairX1 - 0.05, f1Top, -hd, stairX2 + 0.05, f2FloorY, stairZ1 - 0.08)
 
-      // Front balcony slab + railing
       const balcZ = -hd - 1.4
       this.addLocalBox(ctx, floors, -hw * 0.78, f1Top, balcZ, hw * 0.78, f2FloorY, -hd)
       this.addLocalBox(ctx, walls, -hw * 0.78, f2FloorY, balcZ, hw * 0.78, f2FloorY + 0.95, balcZ + 0.2)
       this.addLocalBox(ctx, walls, -hw * 0.78, f2FloorY, balcZ, -hw * 0.78 + 0.2, f2FloorY + 0.95, -hd)
       this.addLocalBox(ctx, walls, hw * 0.78 - 0.2, f2FloorY, balcZ, hw * 0.78, f2FloorY + 0.95, -hd)
 
-      // 2nd floor exterior walls
       this.addWallZ(ctx, -hd + wt * 0.5, wt, -hw, hw, f2FloorY, f2Top, [
         { start: -winX - 0.6, end: -winX + 0.6, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
         { start: -0.9, end: 0.9, bottom: f2FloorY, top: f2FloorY + 2.35 },
@@ -415,7 +405,6 @@ export class BuildingSystem {
         { start: winZ - 0.55, end: winZ + 0.55, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
       ])
 
-      // 2nd floor room divider & loot crate
       this.addWallX(ctx, -0.5, 0.2, -hd + wt, hd - wt, f2FloorY, f2Top, [
         { start: -0.75, end: 0.75, bottom: f2FloorY, top: f2FloorY + 2.3 },
       ])
@@ -424,7 +413,6 @@ export class BuildingSystem {
       roofBaseY = f2Top
     }
 
-    // Top ceiling slab & pitched roof
     this.addLocalBox(ctx, roofs, -hw - 0.35, roofBaseY, -hd - 0.35, hw + 0.35, roofBaseY + 0.24, hd + 0.35)
 
     const roofOverhangW = w + 0.9
@@ -563,7 +551,7 @@ export class BuildingSystem {
     }
   }
 
-    private buildNorthWestAirfield(
+  private buildNorthWestAirfield(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -575,25 +563,64 @@ export class BuildingSystem {
     const startZ = -328
     const endX = -205
     const endZ = -298
-    const segs = 16
-    const angle = Math.atan2(endZ - startZ, endX - startX)
+    const segs = 20
+    const halfW = 8.5
+    const dx = endX - startX
+    const dz = endZ - startZ
+    const len = Math.hypot(dx, dz) || 1
+    const angle = Math.atan2(dz, dx)
+    const rx = -dz / len
+    const rz = dx / len
 
-    for (let i = 0; i < segs; i++) {
-      const t = (i + 0.5) / segs
-      const sx = startX + (endX - startX) * t
-      const sz = startZ + (endZ - startZ) * t
-      const sy = Math.max(0.85, this.getHeightAt(sx, sz) + 0.22)
-      this.addWorldBox(
-        scene,
-        runway,
-        `runwaySeg_${i}`,
-        8.2,
-        0.55,
-        17,
-        new Vector3(sx, sy, sz),
-        -angle,
-      )
+    // Smooth continuous runway strip with straight edges
+    const positions: number[] = []
+    const uvs: number[] = []
+    const indices: number[] = []
+
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs
+      const cx = startX + dx * t
+      const cz = startZ + dz * t
+      const lx = cx - rx * halfW
+      const lz = cz - rz * halfW
+      const rxPos = cx + rx * halfW
+      const rzPos = cz + rz * halfW
+
+      const centerY = Math.max(0.85, this.getHeightAt(cx, cz) + 0.25)
+      const leftY = Math.max(centerY, this.getHeightAt(lx, lz) + 0.25)
+      const rightY = Math.max(centerY, this.getHeightAt(rxPos, rzPos) + 0.25)
+
+      positions.push(lx, leftY, lz)
+      positions.push(rxPos, rightY, rzPos)
+      uvs.push(0, t * 8)
+      uvs.push(1, t * 8)
+
+      if (i < segs) {
+        const r0 = i * 2
+        const r1 = (i + 1) * 2
+        indices.push(r0, r1, r0 + 1)
+        indices.push(r0 + 1, r1, r1 + 1)
+      }
     }
+
+    const normals: number[] = []
+    VertexData.ComputeNormals(positions, indices, normals)
+    for (let n = 0; n < normals.length; n += 3) {
+      if ((normals[n + 1] ?? 0) < 0) {
+        normals[n] = -(normals[n] ?? 0)
+        normals[n + 1] = -(normals[n + 1] ?? 0)
+        normals[n + 2] = -(normals[n + 2] ?? 0)
+      }
+    }
+
+    const vd = new VertexData()
+    vd.positions = positions
+    vd.indices = indices
+    vd.normals = normals
+    vd.uvs = uvs
+    const runwayStrip = new Mesh('airfieldRunwayStrip', scene)
+    vd.applyToMesh(runwayStrip)
+    runway.push(runwayStrip)
 
     this.addEnterableHouse(scene, walls, floors, roofs, wood, -285, -284, 15, 11, 2, -angle)
     this.addEnterableHouse(scene, walls, floors, roofs, wood, -245, -274, 15, 11, 2, -angle)
@@ -630,5 +657,5 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-                     }
-                     
+                       }
+          
