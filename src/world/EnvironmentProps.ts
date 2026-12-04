@@ -58,7 +58,6 @@ export class EnvironmentProps {
   }
 
   setQuality(_quality: GraphicsQuality): void {
-    // Keep tactical cover barrels visible across LOW/MEDIUM/HIGH for fair gameplay
     this.barrelsMesh.setEnabled(true)
   }
 
@@ -74,7 +73,7 @@ export class EnvironmentProps {
       targetHeight: number
       foliage?: boolean
     }> = [
-      // Medium & Large Boulders (rock_1.glb) - alag-alag size
+      // Medium & Large Boulders (rock_1.glb)
       { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 4.5 },
       { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 7.2 },
       { file: 'rock_1.glb', x: 252, z: 22, rotY: 0.9, targetHeight: 5.8 },
@@ -82,15 +81,15 @@ export class EnvironmentProps {
       { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 4.0 },
       { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 6.5 },
 
-      // Cover Rocks (rock_2.glb) - chhote se bade mix size
+      // Cover Rocks (rock_2.glb) - Airfield rock moved clear of runway
       { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 3.5 },
       { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 5.5 },
       { file: 'rock_2.glb', x: 248, z: -22, rotY: 1.4, targetHeight: 4.2 },
       { file: 'rock_2.glb', x: 336, z: 20, rotY: 0.2, targetHeight: 6.8 },
       { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 5.0 },
-      { file: 'rock_2.glb', x: -255, z: -308, rotY: 1.6, targetHeight: 7.5 },
+      { file: 'rock_2.glb', x: -250, z: -334, rotY: 1.6, targetHeight: 7.0 },
 
-      // Flower Bushes (bush_1.glb) - roadside & compound edges
+      // Flower Bushes (bush_1.glb)
       { file: 'bush_1.glb', x: 18, z: -44, rotY: 0.5, targetHeight: 1.5, foliage: true },
       { file: 'bush_1.glb', x: -18, z: 44, rotY: 2.2, targetHeight: 1.6, foliage: true },
       { file: 'bush_1.glb', x: 44, z: -10, rotY: 1.0, targetHeight: 1.4, foliage: true },
@@ -100,7 +99,7 @@ export class EnvironmentProps {
       { file: 'bush_1.glb', x: 392, z: 22, rotY: 0.8, targetHeight: 1.4, foliage: true },
       { file: 'bush_1.glb', x: 424, z: -16, rotY: 2.4, targetHeight: 1.5, foliage: true },
 
-      // Small Plants & Flowers (plant_1.glb) - ground detail near paths & houses
+      // Small Plants & Flowers (plant_1.glb)
       { file: 'plant_1.glb', x: 15, z: -42, rotY: 0.2, targetHeight: 0.9, foliage: true },
       { file: 'plant_1.glb', x: -16, z: -43, rotY: 1.5, targetHeight: 0.85, foliage: true },
       { file: 'plant_1.glb', x: 16, z: 43, rotY: 2.6, targetHeight: 0.9, foliage: true },
@@ -180,17 +179,15 @@ export class EnvironmentProps {
       const x = (rand() - 0.5) * 1120
       const z = (rand() - 0.5) * 1120
 
-      // Keep Command HQ center & main road corridors clear
       if (Math.hypot(x, z) < 42) continue
+      if (Math.hypot(x + 265, z + 305) < 75) continue
       if (Math.abs(z) < 14 || Math.abs(x) < 14 || Math.abs(z - 260) < 14) continue
 
       const riverX = this.getRiverCenterX(z)
       const distToRiver = Math.abs(x - riverX)
-      // Skip river water center, allow boulders along riverbanks
       if (distToRiver < 19) continue
 
       const y = this.getHeightAt(x, z)
-      // Only place on dry land (hills, mountains, and shorelines)
       if (y < 0.75) continue
 
       const isHillOrShore = y > 9.5 || distToRiver < 34
@@ -234,7 +231,6 @@ export class EnvironmentProps {
       const cos = Math.cos(rotY)
       const sin = Math.sin(rotY)
 
-      // 2-row stacked sandbag cover wall
       for (let row = 0; row < 2; row++) {
         const count = row === 0 ? 3 : 2
         for (let i = 0; i < count; i++) {
@@ -282,7 +278,6 @@ export class EnvironmentProps {
       }
     }
 
-    // Tactical cover positions across HQ, Bridges, Village, Port, and Airfield
     const coverSpots: Array<{ x: number; z: number; rot: number }> = [
       { x: -16, z: -34, rot: 0.1 },
       { x: 16, z: 34, rot: -0.1 },
@@ -293,7 +288,7 @@ export class EnvironmentProps {
       { x: 416, z: 12, rot: -0.3 },
       { x: -8, z: 365, rot: 0.0 },
       { x: 10, z: 365, rot: 0.15 },
-      { x: -265, z: -295, rot: 0.25 },
+      { x: -265, z: -292, rot: 0.25 },
     ]
 
     for (const spot of coverSpots) {
@@ -321,5 +316,5 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-      }
-      
+        }
+        
