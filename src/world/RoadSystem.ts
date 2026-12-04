@@ -28,11 +28,15 @@ export class RoadSystem {
     this.getHeightAt = getHeightAt
 
     this.roadTex = new Texture('/assets/textures/asphalt.jpg', scene)
+    this.roadTex.wrapU = Texture.WRAP_ADDRESSMODE
+    this.roadTex.wrapV = Texture.WRAP_ADDRESSMODE
 
     const roadMat = new StandardMaterial('islandAsphaltMat', scene)
     roadMat.diffuseTexture = this.roadTex
-    roadMat.diffuseColor = new Color3(0.42, 0.44, 0.48)
-    roadMat.specularColor = new Color3(0.08, 0.08, 0.08)
+    roadMat.diffuseColor = new Color3(0.68, 0.7, 0.73)
+    roadMat.emissiveColor = new Color3(0.08, 0.08, 0.09)
+    roadMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    roadMat.backFaceCulling = false
     roadMat.zOffset = -2
 
     const bridgeWallTex = new Texture('/assets/textures/wall.jpg', scene)
@@ -62,7 +66,8 @@ export class RoadSystem {
   setQuality(quality: GraphicsQuality): void {
     const q = quality.toLowerCase()
     this.roadTex.anisotropicFilteringLevel = q === 'low' ? 1 : q === 'medium' ? 4 : 8
-    this.bridgeRailMesh.setEnabled(q !== 'low')
+    // Keep bridge railings visible on LOW/MEDIUM/HIGH for fair cover
+    this.bridgeRailMesh.setEnabled(true)
   }
 
   private getRiverCenterX(z: number): number {
@@ -239,6 +244,14 @@ export class RoadSystem {
 
     const normals: number[] = []
     VertexData.ComputeNormals(positions, indices, normals)
+    // Ensure road normals point upward so sun/sky lighting shows asphalt texture cleanly
+    for (let n = 0; n < normals.length; n += 3) {
+      if ((normals[n + 1] ?? 0) < 0) {
+        normals[n] = -(normals[n] ?? 0)
+        normals[n + 1] = -(normals[n + 1] ?? 0)
+        normals[n + 2] = -(normals[n + 2] ?? 0)
+      }
+    }
 
     const vd = new VertexData()
     vd.positions = positions
@@ -359,5 +372,4 @@ export class RoadSystem {
 
     return { deck: mergedDeck, rails: mergedRails }
   }
-        }
-      
+      }
