@@ -7,6 +7,7 @@ import {
   StandardMaterial,
   Texture,
   Vector3,
+  VertexBuffer,
 } from '@babylonjs/core'
 import { Camera } from '../player/Camera'
 import { Lighting } from './Lighting'
@@ -84,11 +85,14 @@ export class World {
     grassTex.uScale = 120
     grassTex.vScale = 120
 
+    // Only apply grass to vertex-colored terrain without an existing texture
+    // so roads, building walls, containers, and sandbags keep their own textures
     for (const mesh of this.scene.meshes) {
       if (
-        mesh.useVertexColors &&
+        mesh.isVerticesDataPresent(VertexBuffer.ColorKind) &&
         mesh.getTotalVertices() > 1000 &&
-        mesh.material instanceof StandardMaterial
+        mesh.material instanceof StandardMaterial &&
+        !mesh.material.diffuseTexture
       ) {
         mesh.material.diffuseTexture = grassTex
       }
@@ -264,7 +268,13 @@ export class World {
     this.registerShadowCaster(pillar)
   }
 
-  private box(name: string, w: number, h: number, d: number, mat: StandardMaterial): Mesh {
+  private box(
+    name: string,
+    w: number,
+    h: number,
+    d: number,
+    mat: StandardMaterial,
+  ): Mesh {
     const mesh = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, this.scene)
     mesh.material = mat
     return mesh
@@ -301,5 +311,5 @@ export class World {
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
     return mat
   }
-  }
-      
+      }
+        
