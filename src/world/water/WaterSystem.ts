@@ -40,7 +40,8 @@ export class WaterSystem {
     this.oceanMat.specularPower = 44
     this.oceanMat.alpha = 0.9
     this.oceanMat.backFaceCulling = false
-    this.oceanMat.zOffset = -3
+    // Positive zOffset prevents ocean plane from bleeding through inland terrain at distance
+    this.oceanMat.zOffset = 1
 
     this.riverMat = new StandardMaterial('islandRiverMat', scene)
     this.riverMat.diffuseTexture = this.riverTex
@@ -50,7 +51,7 @@ export class WaterSystem {
     this.riverMat.specularPower = 36
     this.riverMat.alpha = 0.88
     this.riverMat.backFaceCulling = false
-    this.riverMat.zOffset = -3
+    this.riverMat.zOffset = -1
 
     const bankMat = new StandardMaterial('riverSandyBankMat', scene)
     bankMat.diffuseTexture = sandTex
@@ -58,14 +59,14 @@ export class WaterSystem {
     bankMat.emissiveColor = new Color3(0.16, 0.14, 0.1)
     bankMat.specularColor = new Color3(0.05, 0.05, 0.04)
     bankMat.backFaceCulling = false
-    bankMat.zOffset = -2
+    bankMat.zOffset = -1
 
     this.oceanMesh = MeshBuilder.CreateGround(
       'islandOcean',
       { width: 2800, height: 2800, subdivisions: 12 },
       scene,
     )
-    this.oceanMesh.position.y = 0.25
+    this.oceanMesh.position.y = 0.08
     this.oceanMesh.material = this.oceanMat
     this.oceanMesh.isPickable = false
 
@@ -320,5 +321,5 @@ export class WaterSystem {
     this.oceanTex.dispose()
     this.riverTex.dispose()
   }
-      }
+    }
         
