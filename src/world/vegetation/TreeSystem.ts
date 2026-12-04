@@ -31,8 +31,8 @@ interface PreparedGlbPart {
 }
 
 /**
- * Mobile-optimized GLB forest using lightweight StandardMaterial + GPU thin instances
- * so Realme C21Y stays smooth at 35+ FPS with zero building/road overlaps.
+ * Curated 50-tree GLB landmark forest placed at key tactical spots
+ * (HQ, Bridges, Village, Port, Airfield, Highways) for smooth 35+ mobile FPS.
  */
 export class TreeSystem {
   private readonly scene: Scene
@@ -65,24 +65,24 @@ export class TreeSystem {
     this.shadowDiscMesh.isPickable = false
     this.shadowDiscMesh.alwaysSelectAsActiveMesh = true
 
-    const generated = this.generateForestSpots()
-    this.shadowTotal = generated.shadowCount
-    this.pineTotal = generated.pineSpots.length
-    this.oakTotal = generated.greenSpots.length + generated.twistedSpots.length
+    const curated = this.buildCurated50Trees()
+    this.shadowTotal = curated.shadowCount
+    this.pineTotal = curated.pineSpots.length
+    this.oakTotal = curated.greenSpots.length + curated.twistedSpots.length
 
-    if (generated.shadowCount > 0) {
+    if (curated.shadowCount > 0) {
       this.shadowDiscMesh.thinInstanceSetBuffer(
         'matrix',
-        new Float32Array(generated.shadowMatrices),
+        new Float32Array(curated.shadowMatrices),
         16,
         true,
       )
     }
 
     void this.populateGlbForest(
-      generated.greenSpots,
-      generated.pineSpots,
-      generated.twistedSpots,
+      curated.greenSpots,
+      curated.pineSpots,
+      curated.twistedSpots,
     )
   }
 
@@ -112,9 +112,9 @@ export class TreeSystem {
     twistedSpots: TreePlacement[],
   ): Promise<void> {
     await Promise.all([
-      this.spawnGlbSpecies('tree_2.glb', pineSpots),
-      this.spawnGlbSpecies('tree_1.glb', greenSpots),
-      this.spawnGlbSpecies('tree_3.glb', twistedSpots),
+      this.spawnGlbSpecies('tree_2.glb', pineSpots, true),
+      this.spawnGlbSpecies('tree_1.glb', greenSpots, false),
+      this.spawnGlbSpecies('tree_3.glb', twistedSpots, false),
     ])
     this.setQuality(this.currentQuality)
   }
@@ -122,11 +122,12 @@ export class TreeSystem {
   private async spawnGlbSpecies(
     fileName: string,
     spots: TreePlacement[],
+    brightenPine: boolean,
   ): Promise<void> {
     if (spots.length === 0) return
 
     try {
-      const parts = await this.loadNormalizedGlbParts(fileName)
+      const parts = await this.loadNormalizedGlbParts(fileName, brightenPine)
       if (parts.length === 0) return
 
       const worldMats: Matrix[] = spots.map((s) =>
@@ -155,6 +156,7 @@ export class TreeSystem {
 
   private async loadNormalizedGlbParts(
     fileName: string,
+    brightenPine: boolean,
   ): Promise<PreparedGlbPart[]> {
     const container = await SceneLoader.LoadAssetContainerAsync(
       '/assets/environment/',
@@ -162,7 +164,6 @@ export class TreeSystem {
       this.scene,
     )
 
-    // Convert heavy PBRMaterial to fast mobile StandardMaterial
     const convertedMats = new Map<PBRMaterial, StandardMaterial>()
     for (const m of container.meshes) {
       if (m.material instanceof PBRMaterial) {
@@ -187,8 +188,20 @@ export class TreeSystem {
           } else {
             std.backFaceCulling = true
           }
-          std.diffuseColor = pbr.albedoColor ? pbr.albedoColor.clone() : Color3.White()
-          std.emissiveColor = new Color3(0.05, 0.06, 0.05)
+
+          const baseCol = pbr.albedoColor ? pbr.albedoColor.clone() : Color3.White()
+          if (brightenPine) {
+            // Lift dark pine foliage into natural fresh green
+            std.diffuseColor = new Color3(
+              Math.min(1, baseCol.r * 1.15),
+              Math.min(1, baseCol.g * 1.38),
+              Math.min(1, baseCol.b * 1.12),
+            )
+            std.emissiveColor = new Color3(0.08, 0.18, 0.08)
+          } else {
+            std.diffuseColor = baseCol
+            std.emissiveColor = new Color3(0.07, 0.09, 0.07)
+          }
           std.specularColor = Color3.Black()
           std.freeze()
           convertedMats.set(pbr, std)
@@ -240,7 +253,6 @@ export class TreeSystem {
 
     container.addAllToScene()
 
-    // Dispose unused original PBR materials to free mobile GPU memory
     for (const oldPbr of convertedMats.keys()) {
       oldPbr.dispose(false, false)
     }
@@ -271,143 +283,111 @@ export class TreeSystem {
     return parts
   }
 
-  private getRiverCenterX(z: number): number {
-    return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
-  }
-
-  private generateForestSpots(): {
+  private buildCurated50Trees(): {
     greenSpots: TreePlacement[]
     pineSpots: TreePlacement[]
     twistedSpots: TreePlacement[]
     shadowMatrices: number[]
     shadowCount: number
   } {
-    const rand = this.createRng(20261204)
+    // 50 hand-picked tactical landmark spots (34 Pine + 10 Leafy + 6 Twisted)
+    const specs: Array<{ type: 'pine' | 'green' | 'twisted'; x: number; z: number; h: number; rot: number }> = [
+      // --- Command HQ Outskirts (10 trees) ---
+      { type: 'pine', x: 74, z: -34, h: 13.5, rot: 0.4 },
+      { type: 'pine', x: -74, z: -32, h: 14.0, rot: 1.8 },
+      { type: 'pine', x: 76, z: 42, h: 13.0, rot: 2.5 },
+      { type: 'pine', x: -72, z: 40, h: 14.2, rot: 0.9 },
+      { type: 'pine', x: 24, z: -68, h: 12.8, rot: 1.3 },
+      { type: 'pine', x: -24, z: 68, h: 13.4, rot: 2.9 },
+      { type: 'green', x: -70, z: -12, h: 10.5, rot: 0.6 },
+      { type: 'green', x: 78, z: -8, h: 11.0, rot: 2.1 },
+      { type: 'twisted', x: 38, z: -62, h: 10.5, rot: 1.1 },
+      { type: 'twisted', x: -38, z: 62, h: 11.0, rot: 2.4 },
 
-    const noTreeZones: Array<{ x: number; z: number; r: number }> = [
-      { x: 0, z: 0, r: 54 },
-      { x: 52, z: -18, r: 20 },
-      { x: -52, z: 18, r: 20 },
-      { x: 52, z: 22, r: 20 },
-      { x: 32, z: 32, r: 16 },
-      { x: -32, z: -32, r: 16 },
-      { x: 405, z: 0, r: 78 },
-      { x: 0, z: 380, r: 68 },
-      { x: -265, z: -302, r: 82 },
+      // --- Main East Highway & North Bridge Approach (10 trees) ---
+      { type: 'pine', x: 128, z: -24, h: 14.5, rot: 0.2 },
+      { type: 'pine', x: 138, z: 26, h: 13.2, rot: 1.7 },
+      { type: 'pine', x: 188, z: -28, h: 15.0, rot: 2.8 },
+      { type: 'pine', x: 194, z: 28, h: 13.8, rot: 0.8 },
+      { type: 'pine', x: 238, z: -26, h: 14.2, rot: 1.9 },
+      { type: 'pine', x: 236, z: 28, h: 13.5, rot: 2.2 },
+      { type: 'green', x: 242, z: -48, h: 10.8, rot: 0.5 },
+      { type: 'green', x: 342, z: 32, h: 11.2, rot: 1.4 },
+      { type: 'twisted', x: 244, z: 46, h: 10.8, rot: 2.7 },
+      { type: 'pine', x: 340, z: -34, h: 14.0, rot: 0.9 },
+
+      // --- East Village Surroundings (8 trees) ---
+      { type: 'pine', x: 360, z: -64, h: 14.5, rot: 1.2 },
+      { type: 'pine', x: 456, z: -56, h: 13.8, rot: 2.3 },
+      { type: 'pine', x: 472, z: -6, h: 14.2, rot: 0.7 },
+      { type: 'pine', x: 468, z: 54, h: 13.5, rot: 1.8 },
+      { type: 'pine', x: 374, z: 74, h: 14.0, rot: 2.9 },
+      { type: 'green', x: 476, z: 22, h: 11.0, rot: 0.4 },
+      { type: 'green', x: 346, z: 62, h: 10.6, rot: 1.6 },
+      { type: 'twisted', x: 454, z: 72, h: 11.2, rot: 2.1 },
+
+      // --- South Bridge & South Supply Port Outskirts (8 trees) ---
+      { type: 'pine', x: 222, z: 234, h: 14.0, rot: 0.5 },
+      { type: 'pine', x: 228, z: 288, h: 13.5, rot: 1.9 },
+      { type: 'pine', x: 346, z: 232, h: 14.4, rot: 2.6 },
+      { type: 'pine', x: 350, z: 288, h: 13.8, rot: 0.8 },
+      { type: 'pine', x: -72, z: 342, h: 14.6, rot: 1.3 },
+      { type: 'pine', x: 74, z: 346, h: 13.9, rot: 2.2 },
+      { type: 'green', x: -64, z: 316, h: 11.0, rot: 0.9 },
+      { type: 'twisted', x: 68, z: 318, h: 10.6, rot: 2.5 },
+
+      // --- NorthWest Airfield & West/North Highways (14 trees) ---
+      { type: 'pine', x: -185, z: -270, h: 14.8, rot: 0.3 },
+      { type: 'pine', x: -240, z: -242, h: 13.6, rot: 1.5 },
+      { type: 'pine', x: -310, z: -248, h: 14.2, rot: 2.7 },
+      { type: 'pine', x: -354, z: -315, h: 15.0, rot: 0.6 },
+      { type: 'pine', x: -260, z: -362, h: 14.0, rot: 1.8 },
+      { type: 'pine', x: -155, z: -24, h: 13.8, rot: 2.4 },
+      { type: 'pine', x: -162, z: 28, h: 14.4, rot: 0.9 },
+      { type: 'pine', x: -280, z: -26, h: 13.5, rot: 1.7 },
+      { type: 'pine', x: -275, z: 32, h: 14.2, rot: 2.8 },
+      { type: 'pine', x: -26, z: -165, h: 14.6, rot: 0.4 },
+      { type: 'green', x: 28, z: -175, h: 11.2, rot: 1.6 },
+      { type: 'green', x: -28, z: 165, h: 10.8, rot: 2.3 },
+      { type: 'green', x: 30, z: 172, h: 11.0, rot: 0.7 },
+      { type: 'twisted', x: -195, z: -348, h: 11.4, rot: 1.9 },
     ]
 
-    const groves: Array<{ x: number; z: number; radius: number }> = [
-      { x: -115, z: -105, radius: 95 },
-      { x: 130, z: -95, radius: 105 },
-      { x: -135, z: 125, radius: 100 },
-      { x: 145, z: 135, radius: 110 },
-      { x: -285, z: -40, radius: 120 },
-      { x: 430, z: 35, radius: 115 },
-      { x: 20, z: -265, radius: 110 },
-      { x: -30, z: 280, radius: 110 },
-      { x: -340, z: -290, radius: 130 },
-      { x: 435, z: -255, radius: 115 },
-      { x: -325, z: 320, radius: 125 },
-      { x: 430, z: 310, radius: 115 },
-      { x: 0, z: -95, radius: 55 },
-      { x: 95, z: 18, radius: 55 },
-    ]
-
-    const placed: Array<{ x: number; z: number }> = []
     const greenSpots: TreePlacement[] = []
     const pineSpots: TreePlacement[] = []
     const twistedSpots: TreePlacement[] = []
     const shadowMatrices: number[] = []
 
-    const maxTrees = 190
-    let attempts = 0
+    for (const s of specs) {
+      const y = this.getHeightAt(s.x, s.z)
+      if (y < 0.8) continue
 
-    while (placed.length < maxTrees && attempts < 10000) {
-      attempts++
-
-      let x: number
-      let z: number
-
-      if (rand() < 0.78) {
-        const g = groves[Math.floor(rand() * groves.length)]
-        if (!g) continue
-        const angle = rand() * Math.PI * 2
-        const dist = Math.sqrt(rand()) * g.radius
-        x = g.x + Math.cos(angle) * dist
-        z = g.z + Math.sin(angle) * dist
-      } else {
-        x = (rand() - 0.5) * 1120
-        z = (rand() - 0.5) * 1120
+      const item: TreePlacement = {
+        x: s.x,
+        y,
+        z: s.z,
+        height: s.h,
+        widthMul: 1.0,
+        rotY: s.rot,
+        tiltX: 0,
+        tiltZ: 0,
       }
 
-      let inClearedZone = false
-      for (let i = 0; i < noTreeZones.length; i++) {
-        const zone = noTreeZones[i]
-        if (!zone) continue
-        if (Math.hypot(x - zone.x, z - zone.z) < zone.r) {
-          inClearedZone = true
-          break
-        }
-      }
-      if (inClearedZone) continue
+      if (s.type === 'pine') pineSpots.push(item)
+      else if (s.type === 'green') greenSpots.push(item)
+      else twistedSpots.push(item)
 
-      const riverX = this.getRiverCenterX(z)
-      if (Math.abs(x - riverX) < 30) continue
-
-      if (Math.abs(z) < 11 && x > -440 && x < 465) continue
-      if (Math.abs(x) < 11 && z > -430 && z < 435) continue
-      if (Math.abs(z - 260) < 10.5 && x > -350 && x < 455) continue
-
-      const y = this.getHeightAt(x, z)
-      if (y < 2.2 || y > 44) continue
-
-      const hR = this.getHeightAt(x + 2.5, z)
-      const hL = this.getHeightAt(x - 2.5, z)
-      const hF = this.getHeightAt(x, z + 2.5)
-      const hB = this.getHeightAt(x, z - 2.5)
-      if (Math.abs(hR - hL) > 2.3 || Math.abs(hF - hB) > 2.3) continue
-
-      let tooClose = false
-      for (let i = placed.length - 1; i >= 0; i--) {
-        const prev = placed[i]
-        if (!prev) continue
-        const dx = prev.x - x
-        const dz = prev.z - z
-        if (dx * dx + dz * dz < 64) {
-          tooClose = true
-          break
-        }
-      }
-      if (tooClose) continue
-
-      placed.push({ x, z })
-
-      const rotY = rand() * Math.PI * 2
-      const tiltX = (rand() - 0.5) * 0.05
-      const tiltZ = (rand() - 0.5) * 0.05
-      const widthMul = 0.92 + rand() * 0.25
-
-      // 70% lightweight green pine (tree_2), 20% leafy (tree_1), 10% landmark (tree_3)
-      const roll = rand()
-      let height: number
-      if (roll < 0.70) {
-        height = 11.0 + rand() * 5.0
-        pineSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
-      } else if (roll < 0.90) {
-        height = 9.5 + rand() * 4.0
-        greenSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
-      } else {
-        height = 9.5 + rand() * 3.5
-        twistedSpots.push({ x, y, z, height, widthMul, rotY, tiltX, tiltZ })
-      }
-
+      const hR = this.getHeightAt(s.x + 2.5, s.z)
+      const hL = this.getHeightAt(s.x - 2.5, s.z)
+      const hF = this.getHeightAt(s.x, s.z + 2.5)
+      const hB = this.getHeightAt(s.x, s.z - 2.5)
       const pitch = -Math.atan2(hF - hB, 5.0)
       const bank = Math.atan2(hR - hL, 5.0)
-      const shadowScale = (height / 11) * 1.15
+      const shadowScale = (s.h / 11) * 1.15
       const shadowMatrix = Matrix.Compose(
         new Vector3(shadowScale, 1, shadowScale),
-        Quaternion.FromEulerAngles(pitch, rotY, bank),
-        new Vector3(x, y + 0.08, z),
+        Quaternion.FromEulerAngles(pitch, s.rot, bank),
+        new Vector3(s.x, y + 0.08, s.z),
       )
       const sArr = shadowMatrix.asArray()
       for (let k = 0; k < 16; k++) {
@@ -437,13 +417,5 @@ export class TreeSystem {
     tex.update()
     return tex
   }
-
-  private createRng(seed: number): () => number {
-    let s = seed >>> 0
-    return () => {
-      s = (s * 1664525 + 1013904223) >>> 0
-      return s / 4294967296
-    }
-  }
-                }
-      
+        }
+          
