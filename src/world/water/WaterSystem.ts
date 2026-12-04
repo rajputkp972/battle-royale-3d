@@ -40,8 +40,7 @@ export class WaterSystem {
     this.oceanMat.specularPower = 44
     this.oceanMat.alpha = 0.9
     this.oceanMat.backFaceCulling = false
-    // Positive zOffset prevents ocean plane from bleeding through inland terrain at distance
-    this.oceanMat.zOffset = 1
+    this.oceanMat.zOffset = 2
 
     this.riverMat = new StandardMaterial('islandRiverMat', scene)
     this.riverMat.diffuseTexture = this.riverTex
@@ -66,7 +65,8 @@ export class WaterSystem {
       { width: 2800, height: 2800, subdivisions: 12 },
       scene,
     )
-    this.oceanMesh.position.y = 0.08
+    // Lower ocean level so inland valleys stay dry while coastline stays surrounded by sea
+    this.oceanMesh.position.y = -0.45
     this.oceanMesh.material = this.oceanMat
     this.oceanMesh.isPickable = false
 
@@ -321,5 +321,5 @@ export class WaterSystem {
     this.oceanTex.dispose()
     this.riverTex.dispose()
   }
-    }
+      }
         
