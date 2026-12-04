@@ -118,7 +118,6 @@ export class BuildingSystem {
     this.buildNorthWestAirfield(scene, wallParts, floorParts, roofParts, woodParts, runwayParts)
     this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts)
 
-    // Build slanted wooden stairs (tirchi seediyan) for every GLB watchtower
     for (const wt of this.watchtowerSpots) {
       this.addWatchtowerStairs(scene, woodParts, wt)
     }
@@ -161,7 +160,6 @@ export class BuildingSystem {
       rotY: number
       targetHeight: number
     }> = [
-      // Watchtowers (16.5m tall sniper towers with external slanted stairs)
       ...this.watchtowerSpots.map((wt) => ({
         file: 'watchtower.glb',
         x: wt.x,
@@ -170,17 +168,17 @@ export class BuildingSystem {
         targetHeight: wt.targetHeight,
       })),
 
-      // Wide Chalet houses (house_1.glb - 8.5m realistic height & wide footprint)
+      // Wide Chalet houses (house_1.glb - 8.5m)
       { file: 'house_1.glb', x: 52, z: -18, rotY: -1.57, targetHeight: 8.5 },
       { file: 'house_1.glb', x: 356, z: 16, rotY: 1.57, targetHeight: 8.5 },
       { file: 'house_1.glb', x: 454, z: -16, rotY: -1.57, targetHeight: 8.5 },
 
-      // Single-room classic houses (house_2.glb - 5.5m single-floor room scale)
+      // Single-room classic houses (house_2.glb - 5.5m)
       { file: 'house_2.glb', x: -52, z: 18, rotY: 1.57, targetHeight: 5.5 },
       { file: 'house_2.glb', x: 358, z: -16, rotY: 1.57, targetHeight: 5.5 },
       { file: 'house_2.glb', x: 452, z: 20, rotY: -1.57, targetHeight: 5.5 },
 
-      // 3-story town buildings (building_1.glb - 13.5m multi-floor height)
+      // 3-story town buildings (building_1.glb - 13.5m)
       { file: 'building_1.glb', x: 52, z: 22, rotY: -1.57, targetHeight: 13.5 },
       { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5 },
       { file: 'building_1.glb', x: -265, z: -286, rotY: 0.25, targetHeight: 13.5 },
@@ -213,12 +211,13 @@ export class BuildingSystem {
       rotY: wt.rotY,
     }
 
-    const platformY = wt.targetHeight * 0.54
-    const halfTower = wt.targetHeight * 0.19
-    const sx1 = halfTower + 0.1
-    const sx2 = halfTower + 1.85
-    const zStart = 7.4
-    const zEnd = -2.4
+    // Place stairs on the inner (-X) side climbing inward so they never clip HQ walls
+    const platformY = wt.targetHeight * 0.59
+    const halfTower = wt.targetHeight * 0.18
+    const sx1 = -halfTower - 1.85
+    const sx2 = -halfTower - 0.1
+    const zStart = -6.8
+    const zEnd = 1.6
     const steps = 24
 
     for (let i = 0; i < steps; i++) {
@@ -234,22 +233,40 @@ export class BuildingSystem {
 
       // Outer handrail posts every 4 steps
       if (i % 4 === 0 || i === steps - 1) {
-        this.addLocalBox(ctx, wood, sx2 - 0.14, sy2, z1, sx2, sy2 + 1.05, z1 + 0.14)
+        this.addLocalBox(ctx, wood, sx1, sy2, z1, sx1 + 0.14, sy2 + 1.05, z1 + 0.14)
       }
     }
 
-    // Top landing bridging cleanly into the watchtower deck
-    this.addLocalBox(ctx, wood, halfTower - 0.7, platformY - 0.35, zEnd - 1.8, sx2 + 0.1, platformY, zEnd + 0.1)
+    // Top landing connecting cleanly into the watchtower upper floor
+    this.addLocalBox(
+      ctx,
+      wood,
+      sx1 - 0.05,
+      platformY - 0.35,
+      zEnd - 0.1,
+      -halfTower + 0.85,
+      platformY,
+      zEnd + 1.8,
+    )
     // Landing outer railing
-    this.addLocalBox(ctx, wood, sx2 - 0.14, platformY, zEnd - 1.8, sx2 + 0.04, platformY + 1.05, zEnd - 1.66)
-    this.addLocalBox(ctx, wood, halfTower - 0.4, platformY + 0.9, zEnd - 1.8, sx2 + 0.04, platformY + 1.05, zEnd - 1.66)
-    this.addLocalBox(ctx, wood, sx2 - 0.14, platformY + 0.9, zEnd - 1.8, sx2 + 0.04, platformY + 1.05, zEnd + 0.1)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY, zEnd + 1.66, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
+    this.addLocalBox(
+      ctx,
+      wood,
+      sx1 - 0.05,
+      platformY + 0.9,
+      zEnd + 1.66,
+      -halfTower + 0.5,
+      platformY + 1.05,
+      zEnd + 1.8,
+    )
+    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY + 0.9, zEnd - 0.1, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
 
     // Ground support posts under landing & mid-stair
-    this.addLocalBox(ctx, wood, sx2 - 0.25, -1.2, zEnd - 1.75, sx2 + 0.05, platformY, zEnd - 1.45)
-    this.addLocalBox(ctx, wood, sx2 - 0.25, -1.2, zEnd - 0.25, sx2 + 0.05, platformY, zEnd + 0.05)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, -1.2, zEnd + 1.45, sx1 + 0.25, platformY, zEnd + 1.75)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, -1.2, zEnd - 0.05, sx1 + 0.25, platformY, zEnd + 0.25)
     const midZ = (zStart + zEnd) * 0.5
-    this.addLocalBox(ctx, wood, sx2 - 0.25, -1.2, midZ - 0.15, sx2 + 0.05, platformY * 0.5, midZ + 0.15)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, -1.2, midZ - 0.15, sx1 + 0.25, platformY * 0.5, midZ + 0.15)
   }
 
   private addWorldBox(
@@ -353,8 +370,8 @@ export class BuildingSystem {
       curZ = op.end
     }
     this.addLocalBox(ctx, ctx.walls, x1, yStart, curZ, x2, yEnd, zEnd)
-        }
-        private addEnterableHouse(
+  }
+      private addEnterableHouse(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -730,5 +747,5 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-       }
-      
+      }
+                    
