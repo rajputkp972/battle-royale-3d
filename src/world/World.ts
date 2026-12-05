@@ -9,6 +9,10 @@ import {
   VertexBuffer,
 } from '@babylonjs/core'
 import { Camera } from '../player/Camera'
+import { Character } from '../player/Character'
+import { CharacterAnimation } from '../player/Animation'
+import { MovePad } from '../player/MovePad'
+import { Movement } from '../player/Movement'
 import { Lighting } from './Lighting'
 import { TerrainSystem } from './terrain/TerrainSystem'
 import { GrassSystem } from './vegetation/GrassSystem'
@@ -34,6 +38,11 @@ export class World {
   private readonly props: EnvironmentProps
   private readonly skyWeather: SkyWeatherSystem
 
+  private readonly character: Character
+  private readonly characterAnim: CharacterAnimation
+  private readonly movePad: MovePad
+  private readonly movement: Movement
+
   constructor(scene: Scene) {
     this.scene = scene
     this.lighting = new Lighting(scene)
@@ -48,6 +57,27 @@ export class World {
     this.props = new EnvironmentProps(scene, (x, z) => this.terrain.getHeightAt(x, z))
     this.skyWeather = new SkyWeatherSystem(scene)
 
+    // Spawn player character cleanly on ground
+    const spawnX = 0
+    const spawnZ = -6
+    const spawnY = this.terrain.getHeightAt(spawnX, spawnZ)
+    this.character = new Character(scene, new Vector3(spawnX, spawnY, spawnZ))
+    this.characterAnim = new CharacterAnimation(this.character.rig)
+    this.movePad = new MovePad()
+    this.movement = new Movement(
+      scene,
+      this.character,
+      this.characterAnim,
+      this.movePad,
+      this.camera,
+      (x, z) => this.terrain.getHeightAt(x, z),
+    )
+
+    this.camera.setFollowTarget(
+      () => this.character.position,
+      () => this.movement.getCameraHeightOffset(),
+    )
+
     // Brighten building plaster walls so shaded sides stay crisp and readable
     const wallMat = scene.getMaterialByName('buildingPlasterMat')
     if (wallMat instanceof StandardMaterial) {
@@ -59,7 +89,12 @@ export class World {
   build(): void {
     this.enhanceTerrainDetail()
     this.createStructures()
-    this.preventCameraGroundClip()
+    for (const m of this.character.getMeshes()) {
+      if (m instanceof Mesh) {
+        this.registerShadowCaster(m)
+      }
+    }
+    this.startPlayerLoop()
   }
 
   attachCamera(canvas: HTMLCanvasElement): void {
@@ -82,6 +117,14 @@ export class World {
     this.skyWeather.setQuality(quality)
   }
 
+  private startPlayerLoop(): void {
+    this.scene.onBeforeRenderObservable.add(() => {
+      const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() * 0.001)
+      this.movement.update(dt)
+      this.camera.update(dt)
+    })
+  }
+
   private enhanceTerrainDetail(): void {
     const grassTex = new Texture('/assets/textures/grass.jpg', this.scene)
     grassTex.uScale = 120
@@ -97,17 +140,6 @@ export class World {
         mesh.material.diffuseTexture = grassTex
       }
     }
-  }
-
-  private preventCameraGroundClip(): void {
-    this.scene.onBeforeRenderObservable.add(() => {
-      const cam = this.scene.activeCamera
-      if (!cam) return
-      const minY = this.terrain.getHeightAt(cam.position.x, cam.position.z) + 2.0
-      if (cam.position.y < minY) {
-        cam.position.y = minY
-      }
-    })
   }
 
   private createStructures(): void {
@@ -304,5 +336,4 @@ export class World {
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
     return mat
   }
-                             }
-          
+}
