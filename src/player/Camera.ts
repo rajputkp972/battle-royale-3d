@@ -1,219 +1,134 @@
-import { ArcRotateCamera, Observer, Scene, Vector3 } from '@babylonjs/core'
+import { ArcRotateCamera, Ray, Scalar, Scene, Vector3 } from '@babylonjs/core'
 
+/**
+ * Over-the-shoulder Third-Person Camera with smooth player follow
+ * and automatic wall + terrain collision prevention.
+ */
 export class Camera {
   readonly camera: ArcRotateCamera
   private readonly scene: Scene
   private getHeightAt: ((x: number, z: number) => number) | null = null
-  private hudContainer: HTMLDivElement | null = null
-  private moveObserver: Observer<Scene> | null = null
+  private followPos: (() => Vector3) | null = null
+  private followHeightOffset: (() => number) | null = null
 
-  private moveForward = 0
-  private moveRight = 0
-  private moveUp = 0
-  private fastMode = false
+  private readonly desiredRadius = 5.4
+  private readonly minCollisionRadius = 1.35
+  private readonly smoothTarget = new Vector3(0, 2, 0)
+  private hasInitializedTarget = false
 
   constructor(scene: Scene) {
     this.scene = scene
     this.camera = new ArcRotateCamera(
-      'camera',
+      'thirdPersonCamera',
       -Math.PI / 2,
-      Math.PI / 3.1,
-      26,
-      new Vector3(0, 6, 0),
+      1.22,
+      this.desiredRadius,
+      new Vector3(0, 2, 0),
       scene,
     )
-    // Tighter depth range eliminates distant water/terrain z-fighting on mobile GPUs
-    this.camera.minZ = 0.8
+    this.camera.minZ = 0.35
     this.camera.maxZ = 1800
-    this.camera.lowerRadiusLimit = 4
-    this.camera.upperRadiusLimit = 140
-    this.camera.lowerBetaLimit = 0.12
-    this.camera.upperBetaLimit = Math.PI / 2 - 0.04
+    this.camera.lowerRadiusLimit = this.minCollisionRadius
+    this.camera.upperRadiusLimit = 7.5
+    this.camera.lowerBetaLimit = 0.38
+    this.camera.upperBetaLimit = Math.PI / 2 + 0.25
     this.camera.panningSensibility = 0
-    this.camera.angularSensibilityX = 900
-    this.camera.angularSensibilityY = 900
-    this.camera.inertia = 0.82
+    this.camera.wheelPrecision = 9999 // keep stable TPS distance
+    this.camera.pinchPrecision = 9999 // avoid accidental mobile pinch zoom
+    this.camera.angularSensibilityX = 520
+    this.camera.angularSensibilityY = 560
+    this.camera.inertia = 0.72
   }
 
   setHeightQuery(fn: (x: number, z: number) => number): void {
     this.getHeightAt = fn
   }
 
+  setFollowTarget(getPos: () => Vector3, getHeightOffset: () => number): void {
+    this.followPos = getPos
+    this.followHeightOffset = getHeightOffset
+  }
+
   attachControl(canvas: HTMLCanvasElement): void {
     this.camera.attachControl(canvas, true)
-    this.createTouchControls()
-    this.startMovementLoop()
   }
 
-  private createTouchControls(): void {
-    if (this.hudContainer) return
-
-    const wrap = document.createElement('div')
-    wrap.style.cssText =
-      'position:fixed;left:14px;bottom:16px;z-index:30;display:flex;align-items:flex-end;gap:10px;user-select:none;-webkit-user-select:none;touch-action:none;'
-
-    const pad = document.createElement('div')
-    pad.style.cssText =
-      'display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px);gap:6px;padding:8px;border-radius:16px;background:rgba(15,22,28,0.48);backdrop-filter:blur(4px);'
-
-    const makeBtn = (
-      label: string,
-      onPress: (active: boolean) => void,
-      extraStyle = '',
-    ): HTMLButtonElement => {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.textContent = label
-      btn.style.cssText =
-        'width:48px;height:48px;border-radius:12px;border:1px solid rgba(255,255,255,0.28);background:rgba(255,255,255,0.12);color:#fff;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:pointer;' +
-        extraStyle
-
-      let activePointer: number | null = null
-      const release = (e: PointerEvent): void => {
-        if (activePointer !== null && e.pointerId !== activePointer) return
-        activePointer = null
-        btn.style.background = 'rgba(255,255,255,0.12)'
-        onPress(false)
-      }
-
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        activePointer = e.pointerId
-        btn.setPointerCapture(e.pointerId)
-        btn.style.background = 'rgba(72,185,255,0.45)'
-        onPress(true)
-      })
-      btn.addEventListener('pointerup', release)
-      btn.addEventListener('pointercancel', release)
-      return btn
-    }
-
-    const emptyCell = (): HTMLDivElement => {
-      const d = document.createElement('div')
-      return d
-    }
-
-    // 3x3 D-Pad: Up, Left, Center(Speed), Right, Down
-    pad.appendChild(emptyCell())
-    pad.appendChild(
-      makeBtn('↑', (on) => {
-        this.moveForward = on ? 1 : 0
-      }),
-    )
-    pad.appendChild(emptyCell())
-
-    pad.appendChild(
-      makeBtn('←', (on) => {
-        this.moveRight = on ? -1 : 0
-      }),
-    )
-
-    const speedBtn = document.createElement('button')
-    speedBtn.type = 'button'
-    speedBtn.textContent = '1x'
-    speedBtn.style.cssText =
-      'width:48px;height:48px;border-radius:12px;border:1px solid rgba(255,220,100,0.45);background:rgba(255,200,60,0.18);color:#ffe484;font-size:13px;font-weight:700;touch-action:none;'
-    speedBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      this.fastMode = !this.fastMode
-      speedBtn.textContent = this.fastMode ? '3x' : '1x'
-      speedBtn.style.background = this.fastMode
-        ? 'rgba(255,190,40,0.5)'
-        : 'rgba(255,200,60,0.18)'
-    })
-    pad.appendChild(speedBtn)
-
-    pad.appendChild(
-      makeBtn('→', (on) => {
-        this.moveRight = on ? 1 : 0
-      }),
-    )
-
-    pad.appendChild(emptyCell())
-    pad.appendChild(
-      makeBtn('↓', (on) => {
-        this.moveForward = on ? -1 : 0
-      }),
-    )
-    pad.appendChild(emptyCell())
-
-    // Right side vertical elevation column (Fly Higher / Lower)
-    const elevCol = document.createElement('div')
-    elevCol.style.cssText =
-      'display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:16px;background:rgba(15,22,28,0.48);backdrop-filter:blur(4px);'
-    elevCol.appendChild(
-      makeBtn(
-        '▲',
-        (on) => {
-          this.moveUp = on ? 1 : 0
-        },
-        'font-size:14px;',
-      ),
-    )
-    elevCol.appendChild(
-      makeBtn(
-        '▼',
-        (on) => {
-          this.moveUp = on ? -1 : 0
-        },
-        'font-size:14px;',
-      ),
-    )
-
-    wrap.appendChild(pad)
-    wrap.appendChild(elevCol)
-    document.body.appendChild(wrap)
-    this.hudContainer = wrap
+  /** Horizontal forward and right unit vectors based on current camera yaw. */
+  getHorizontalBasis(): {
+    forwardX: number
+    forwardZ: number
+    rightX: number
+    rightZ: number
+  } {
+    const forwardX = -Math.cos(this.camera.alpha)
+    const forwardZ = -Math.sin(this.camera.alpha)
+    const rightX = forwardZ
+    const rightZ = -forwardX
+    return { forwardX, forwardZ, rightX, rightZ }
   }
 
-  private startMovementLoop(): void {
-    this.moveObserver = this.scene.onBeforeRenderObservable.add(() => {
-      const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() * 0.001)
-      if (this.moveForward === 0 && this.moveRight === 0 && this.moveUp === 0) return
+  /** Call once per frame after player movement updates. */
+  update(dt: number): void {
+    if (!this.followPos) return
 
-      const speed = (this.fastMode ? 115 : 38) * dt
+    const pos = this.followPos()
+    const heightOffset = this.followHeightOffset ? this.followHeightOffset() : 1.55
+    const basis = this.getHorizontalBasis()
 
-      // Move relative to current horizontal camera look direction
-      const forwardX = -Math.cos(this.camera.alpha)
-      const forwardZ = -Math.sin(this.camera.alpha)
-      const rightX = Math.sin(this.camera.alpha)
-      const rightZ = -Math.cos(this.camera.alpha)
+    // Slight right-shoulder offset for PUBG / Free Fire framing
+    const goalX = pos.x + basis.rightX * 0.42
+    const goalY = pos.y + heightOffset
+    const goalZ = pos.z + basis.rightZ * 0.42
 
-      const dx = (forwardX * this.moveForward + rightX * this.moveRight) * speed
-      const dz = (forwardZ * this.moveForward + rightZ * this.moveRight) * speed
+    if (!this.hasInitializedTarget) {
+      this.smoothTarget.set(goalX, goalY, goalZ)
+      this.hasInitializedTarget = true
+    } else {
+      const followBlend = Math.min(1, dt * 16)
+      this.smoothTarget.x = Scalar.Lerp(this.smoothTarget.x, goalX, followBlend)
+      this.smoothTarget.y = Scalar.Lerp(this.smoothTarget.y, goalY, followBlend)
+      this.smoothTarget.z = Scalar.Lerp(this.smoothTarget.z, goalZ, followBlend)
+    }
 
-      const nextX = Math.max(-610, Math.min(610, this.camera.target.x + dx))
-      const nextZ = Math.max(-610, Math.min(610, this.camera.target.z + dz))
+    this.camera.target.copyFrom(this.smoothTarget)
 
-      this.camera.target.x = nextX
-      this.camera.target.z = nextZ
+    // Camera wall & terrain collision raycast
+    const sinB = Math.sin(this.camera.beta)
+    const cosB = Math.cos(this.camera.beta)
+    const dir = new Vector3(
+      sinB * Math.cos(this.camera.alpha),
+      cosB,
+      sinB * Math.sin(this.camera.alpha),
+    ).normalize()
 
-      const groundY = this.getHeightAt ? this.getHeightAt(nextX, nextZ) : 0
-      const minTargetY = groundY + 1.8
-      const maxTargetY = groundY + 95
+    let targetRadius = this.desiredRadius
 
-      if (this.moveUp !== 0) {
-        this.camera.target.y = Math.max(
-          minTargetY,
-          Math.min(maxTargetY, this.camera.target.y + this.moveUp * speed * 0.75),
-        )
-      } else if (this.camera.target.y < minTargetY) {
-        this.camera.target.y = minTargetY
+    const ray = new Ray(this.smoothTarget, dir, this.desiredRadius)
+    const hit = this.scene.pickWithRay(
+      ray,
+      (mesh) => mesh.isPickable && mesh.isEnabled() && mesh.isVisible,
+    )
+    if (hit && hit.hit && hit.distance > 0.1) {
+      targetRadius = Math.max(this.minCollisionRadius, hit.distance - 0.35)
+    }
+
+    // Prevent camera from dipping under terrain slopes
+    if (this.getHeightAt) {
+      const camX = this.smoothTarget.x + dir.x * targetRadius
+      const camZ = this.smoothTarget.z + dir.z * targetRadius
+      const camY = this.smoothTarget.y + dir.y * targetRadius
+      const groundY = this.getHeightAt(camX, camZ)
+      if (camY < groundY + 0.55) {
+        const safeRatio = Math.max(0.28, (this.smoothTarget.y - (groundY + 0.55)) / Math.max(0.2, -dir.y * targetRadius))
+        targetRadius = Math.max(this.minCollisionRadius, Math.min(targetRadius, targetRadius * safeRatio))
       }
-    })
+    }
+
+    const zoomSpeed = targetRadius < this.camera.radius ? 20 : 8
+    this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * zoomSpeed))
   }
 
   dispose(): void {
-    if (this.moveObserver) {
-      this.scene.onBeforeRenderObservable.remove(this.moveObserver)
-      this.moveObserver = null
-    }
-    if (this.hudContainer) {
-      this.hudContainer.remove()
-      this.hudContainer = null
-    }
     this.camera.dispose()
   }
-                                 }
+      }
