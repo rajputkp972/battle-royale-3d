@@ -1,157 +1,241 @@
+export interface MoveInput {
+  x: number
+  z: number
+  magnitude: number
+  sprint: boolean
+  jumpPressed: boolean
+  crouchToggled: boolean
+  proneToggled: boolean
+}
+
 /**
- * Lightweight world-inspection Move Pad: compact semi-transparent
- * touch buttons (↑ ↓ ← →) in the bottom-left corner plus WASD
- * keyboard support for desktop. Reports a normalized direction
- * vector each frame so the camera can move its target smoothly
- * across the 1300m island.
- *
- * Touch buttons use `touch-action: none` and prevent default so
- * Android Chrome scrolling stays smooth.
+ * Android multi-touch virtual joystick (bottom-left) +
+ * Jump / Crouch / Prone / Sprint buttons (bottom-right) +
+ * PC keyboard controls (WASD, Shift, Space, C, Z).
  */
 export class MovePad {
-  private readonly host: HTMLDivElement
-  private readonly active = new Set<string>()
-  private readonly keyMap: Record<string, string> = {
-    w: 'up',
-    arrowup: 'up',
-    s: 'down',
-    arrowdown: 'down',
-    a: 'left',
-    arrowleft: 'left',
-    d: 'right',
-    arrowright: 'right',
-  }
-  private dirX = 0
-  private dirZ = 0
+  private readonly joyBase: HTMLDivElement
+  private readonly joyKnob: HTMLDivElement
+  private readonly actionWrap: HTMLDivElement
+  private readonly crouchBtn: HTMLButtonElement
+  private readonly proneBtn: HTMLButtonElement
+  private readonly sprintBtn: HTMLButtonElement
+
+  private joyPointerId: number | null = null
+  private joyX = 0
+  private joyZ = 0
+  private joyMag = 0
+  private readonly maxRadius = 46
+
+  private readonly keys = new Set<string>()
+  private sprintToggle = false
+  private jumpQueued = false
+  private crouchQueued = false
+  private proneQueued = false
 
   constructor() {
-    this.host = this.createHost()
-    const buttons = this.createButtons()
-    this.host.append(...buttons.values())
-    document.body.append(this.host)
-    this.attachKeyboard()
-  }
+    // Bottom-left virtual joystick
+    this.joyBase = document.createElement('div')
+    this.joyBase.style.cssText =
+      'position:fixed;left:22px;bottom:22px;width:124px;height:124px;border-radius:50%;' +
+      'border:2px solid rgba(255,255,255,0.28);background:rgba(12,18,24,0.42);' +
+      'backdrop-filter:blur(4px);z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;'
 
-  /**
-   * Returns the current movement direction as a normalized
-   * (x, z) vector in the range [-1, 1]. Call once per frame.
-   */
-  getDirection(): { x: number; z: number } {
-    return { x: this.dirX, z: this.dirZ }
-  }
+    this.joyKnob = document.createElement('div')
+    this.joyKnob.style.cssText =
+      'position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;' +
+      'border-radius:50%;background:rgba(255,255,255,0.82);box-shadow:0 2px 10px rgba(0,0,0,0.45);' +
+      'pointer-events:none;'
+    this.joyBase.appendChild(this.joyKnob)
+    document.body.appendChild(this.joyBase)
 
-  dispose(): void {
-    this.host.remove()
-    window.removeEventListener('keydown', this.onKeyDown)
-    window.removeEventListener('keyup', this.onKeyUp)
-  }
+    this.joyBase.addEventListener('pointerdown', this.onJoyDown)
+    this.joyBase.addEventListener('pointermove', this.onJoyMove)
+    this.joyBase.addEventListener('pointerup', this.onJoyUp)
+    this.joyBase.addEventListener('pointercancel', this.onJoyUp)
 
-  private createHost(): HTMLDivElement {
-    const div = document.createElement('div')
-    div.setAttribute('data-move-pad', 'true')
-    Object.assign(div.style, {
-      position: 'fixed',
-      bottom: '16px',
-      left: '16px',
-      zIndex: '9998',
-      display: 'grid',
-      gridTemplateColumns: 'repeat(3, 44px)',
-      gridTemplateRows: 'repeat(3, 44px)',
-      gap: '4px',
-      padding: '6px',
-      borderRadius: '12px',
-      backgroundColor: 'rgba(10, 12, 18, 0.45)',
-      touchAction: 'none',
-      userSelect: 'none',
-    } satisfies Partial<CSSStyleDeclaration>)
-    return div
-  }
+    // Bottom-right movement action buttons
+    this.actionWrap = document.createElement('div')
+    this.actionWrap.style.cssText =
+      'position:fixed;right:18px;bottom:22px;z-index:40;display:grid;' +
+      'grid-template-columns:repeat(2,58px);gap:10px;touch-action:none;' +
+      'user-select:none;-webkit-user-select:none;'
 
-  private createButtons(): Map<string, HTMLButtonElement> {
-    const buttons = new Map<string, HTMLButtonElement>()
-    const layout: Array<{ id: string; label: string; col: number; row: number }> = [
-      { id: 'up', label: '\u2191', col: 2, row: 1 },
-      { id: 'left', label: '\u2190', col: 1, row: 2 },
-      { id: 'down', label: '\u2193', col: 2, row: 2 },
-      { id: 'right', label: '\u2192', col: 3, row: 2 },
-    ]
-    for (const item of layout) {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.textContent = item.label
-      Object.assign(btn.style, {
-        gridColumn: `${item.col}`,
-        gridRow: `${item.row}`,
-        margin: '0',
-        border: '1px solid rgba(255,255,255,0.2)',
-        borderRadius: '8px',
-        backgroundColor: 'rgba(255,255,255,0.12)',
-        color: '#e8edf5',
-        fontFamily: 'inherit',
-        fontSize: '18px',
-        lineHeight: '1',
-        cursor: 'pointer',
-        touchAction: 'none',
-      } satisfies Partial<CSSStyleDeclaration>)
+    const jumpBtn = this.makeActionButton('JMP', () => {
+      this.jumpQueued = true
+    })
+    this.sprintBtn = this.makeActionButton('RUN', () => {
+      this.sprintToggle = !this.sprintToggle
+      this.updateToggleHighlight(this.sprintBtn, this.sprintToggle)
+    })
+    this.crouchBtn = this.makeActionButton('CRH', () => {
+      this.crouchQueued = true
+    })
+    this.proneBtn = this.makeActionButton('PRN', () => {
+      this.proneQueued = true
+    })
 
-      const press = (e: Event): void => {
-        e.preventDefault()
-        this.active.add(item.id)
-        this.updateDirection()
-      }
-      const release = (e: Event): void => {
-        e.preventDefault()
-        this.active.delete(item.id)
-        this.updateDirection()
-      }
+    this.actionWrap.append(this.sprintBtn, jumpBtn, this.crouchBtn, this.proneBtn)
+    document.body.appendChild(this.actionWrap)
 
-      btn.addEventListener('touchstart', press, { passive: false })
-      btn.addEventListener('touchend', release, { passive: false })
-      btn.addEventListener('touchcancel', release, { passive: false })
-      btn.addEventListener('mousedown', press)
-      btn.addEventListener('mouseup', release)
-      btn.addEventListener('mouseleave', release)
-
-      buttons.set(item.id, btn)
-    }
-    return buttons
-  }
-
-  private attachKeyboard(): void {
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
   }
 
-  private readonly onKeyDown = (e: KeyboardEvent): void => {
-    const id = this.keyMap[e.key.toLowerCase()]
-    if (!id) return
+  /** Highlights Crouch/Prone buttons to match the active stance. */
+  setStanceHighlight(stance: 'stand' | 'crouch' | 'prone'): void {
+    this.updateToggleHighlight(this.crouchBtn, stance === 'crouch')
+    this.updateToggleHighlight(this.proneBtn, stance === 'prone')
+  }
+
+  /** Reads movement + one-shot action flags for the current frame. */
+  pollInput(): MoveInput {
+    let x = this.joyX
+    let z = this.joyZ
+    let mag = this.joyMag
+
+    // Keyboard fallback / override when keys are pressed
+    let kx = 0
+    let kz = 0
+    if (this.keys.has('w') || this.keys.has('arrowup')) kz += 1
+    if (this.keys.has('s') || this.keys.has('arrowdown')) kz -= 1
+    if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1
+    if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1
+
+    if (kx !== 0 || kz !== 0) {
+      const len = Math.hypot(kx, kz)
+      x = kx / len
+      z = kz / len
+      mag = 1
+    }
+
+    const sprint =
+      this.sprintToggle ||
+      this.keys.has('shift') ||
+      (this.joyMag > 0.88 && this.joyZ > 0.5)
+
+    const input: MoveInput = {
+      x,
+      z,
+      magnitude: mag,
+      sprint,
+      jumpPressed: this.jumpQueued,
+      crouchToggled: this.crouchQueued,
+      proneToggled: this.proneQueued,
+    }
+
+    this.jumpQueued = false
+    this.crouchQueued = false
+    this.proneQueued = false
+    return input
+  }
+
+  dispose(): void {
+    this.joyBase.remove()
+    this.actionWrap.remove()
+    window.removeEventListener('keydown', this.onKeyDown)
+    window.removeEventListener('keyup', this.onKeyUp)
+  }
+
+  private makeActionButton(label: string, onTap: () => void): HTMLButtonElement {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = label
+    btn.style.cssText =
+      'width:58px;height:58px;border-radius:50%;border:1.5px solid rgba(255,255,255,0.32);' +
+      'background:rgba(12,18,24,0.52);backdrop-filter:blur(4px);color:#fff;' +
+      'font-size:13px;font-weight:700;letter-spacing:0.5px;touch-action:none;cursor:pointer;'
+
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      btn.style.transform = 'scale(0.92)'
+      onTap()
+    })
+    const resetScale = (): void => {
+      btn.style.transform = 'scale(1)'
+    }
+    btn.addEventListener('pointerup', resetScale)
+    btn.addEventListener('pointercancel', resetScale)
+    return btn
+  }
+
+  private updateToggleHighlight(btn: HTMLButtonElement, active: boolean): void {
+    btn.style.background = active ? 'rgba(245,166,35,0.72)' : 'rgba(12,18,24,0.52)'
+    btn.style.borderColor = active ? '#ffd166' : 'rgba(255,255,255,0.32)'
+  }
+
+  private readonly onJoyDown = (e: PointerEvent): void => {
     e.preventDefault()
-    this.active.add(id)
-    this.updateDirection()
+    e.stopPropagation()
+    if (this.joyPointerId !== null) return
+    this.joyPointerId = e.pointerId
+    this.joyBase.setPointerCapture(e.pointerId)
+    this.updateJoystickFromEvent(e)
+  }
+
+  private readonly onJoyMove = (e: PointerEvent): void => {
+    if (e.pointerId !== this.joyPointerId) return
+    e.preventDefault()
+    e.stopPropagation()
+    this.updateJoystickFromEvent(e)
+  }
+
+  private readonly onJoyUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.joyPointerId) return
+    e.preventDefault()
+    e.stopPropagation()
+    this.joyPointerId = null
+    this.joyX = 0
+    this.joyZ = 0
+    this.joyMag = 0
+    this.joyKnob.style.transform = 'translate(0px, 0px)'
+  }
+
+  private updateJoystickFromEvent(e: PointerEvent): void {
+    const rect = this.joyBase.getBoundingClientRect()
+    const cx = rect.left + rect.width * 0.5
+    const cy = rect.top + rect.height * 0.5
+    let dx = e.clientX - cx
+    let dy = e.clientY - cy
+
+    const dist = Math.hypot(dx, dy)
+    if (dist > this.maxRadius) {
+      dx = (dx / dist) * this.maxRadius
+      dy = (dy / dist) * this.maxRadius
+    }
+
+    this.joyKnob.style.transform = `translate(${dx}px, ${dy}px)`
+    this.joyMag = Math.min(1, dist / this.maxRadius)
+    if (this.joyMag < 0.08) {
+      this.joyX = 0
+      this.joyZ = 0
+      this.joyMag = 0
+    } else {
+      this.joyX = dx / this.maxRadius
+      this.joyZ = -dy / this.maxRadius
+    }
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const key = e.key.toLowerCase()
+    if (key === ' ') {
+      e.preventDefault()
+      if (!e.repeat) this.jumpQueued = true
+      return
+    }
+    if (key === 'c' && !e.repeat) {
+      this.crouchQueued = true
+      return
+    }
+    if (key === 'z' && !e.repeat) {
+      this.proneQueued = true
+      return
+    }
+    this.keys.add(key)
   }
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
-    const id = this.keyMap[e.key.toLowerCase()]
-    if (!id) return
-    e.preventDefault()
-    this.active.delete(id)
-    this.updateDirection()
-  }
-
-  private updateDirection(): void {
-    let x = 0
-    let z = 0
-    if (this.active.has('up')) z += 1
-    if (this.active.has('down')) z -= 1
-    if (this.active.has('left')) x -= 1
-    if (this.active.has('right')) x += 1
-    // Normalize diagonal so speed is consistent.
-    const len = Math.sqrt(x * x + z * z)
-    if (len > 0) {
-      x /= len
-      z /= len
-    }
-    this.dirX = x
-    this.dirZ = z
+    this.keys.delete(e.key.toLowerCase())
   }
 }
