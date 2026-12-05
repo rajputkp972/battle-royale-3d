@@ -31,10 +31,10 @@ interface PreparedGlbPart {
 }
 
 /**
- * 100% GLB Forest System (325 total trees, 0 procedural trees):
- * - 50 detailed heavy GLB trees (tree_1.glb + tree_3.glb) at key landmarks & groves
- * - 275 lightweight green pine GLB trees (tree_2.glb) across the island
- * Uses GPU thin instances + frozen StandardMaterial for smooth mobile FPS.
+ * 100% GLB Forest with 4-Quadrant Frustum Culling (170 total trees):
+ * - 30 detailed heavy GLB trees (tree_1.glb + tree_3.glb) at landmarks & groves
+ * - 140 lightweight green pine GLB trees (tree_2.glb) across the island
+ * Splits thin instances into NW/NE/SW/SE quadrants so off-screen trees are culled.
  */
 export class TreeSystem {
   private readonly scene: Scene
@@ -67,7 +67,7 @@ export class TreeSystem {
     this.shadowDiscMesh.isPickable = false
     this.shadowDiscMesh.alwaysSelectAsActiveMesh = true
 
-    const forest = this.generate325GlbForest()
+    const forest = this.generate170GlbForest()
     this.pineTotal = forest.pineSpots.length
     this.heavyTotal = forest.leafySpots.length + forest.twistedSpots.length
     this.shadowTotal = forest.shadowCount
@@ -91,7 +91,6 @@ export class TreeSystem {
   setQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality
     const q = quality.toLowerCase()
-    // All 325 GLB trees stay identical across LOW/MEDIUM/HIGH for fair cover
     this.shadowDiscMesh.thinInstanceCount = q === 'low' ? 0 : this.shadowTotal
   }
 
@@ -133,24 +132,46 @@ export class TreeSystem {
       const parts = await this.loadNormalizedGlbParts(fileName, brightenPine)
       if (parts.length === 0) return
 
-      const worldMats: Matrix[] = spots.map((s) =>
-        Matrix.Compose(
-          new Vector3(s.height * s.widthMul, s.height, s.height * s.widthMul),
-          Quaternion.FromEulerAngles(s.tiltX, s.rotY, s.tiltZ),
-          new Vector3(s.x, s.y - 0.25, s.z),
-        ),
-      )
+      // Partition trees into 4 world quadrants (NW, NE, SW, SE) for frustum culling
+      const buckets: TreePlacement[][] = [[], [], [], []]
+      for (const s of spots) {
+        const idx = (s.x >= 0 ? 1 : 0) + (s.z >= 0 ? 2 : 0)
+        buckets[idx]?.push(s)
+      }
+      const activeQuads = buckets.filter((b) => b.length > 0)
 
       for (const part of parts) {
-        const buffer = new Float32Array(worldMats.length * 16)
-        for (let i = 0; i < worldMats.length; i++) {
-          const wMat = worldMats[i]
-          if (!wMat) continue
-          const finalMat = part.preTransform.multiply(wMat)
-          finalMat.copyToArray(buffer, i * 16)
+        const quadMeshes: Mesh[] = activeQuads.map((_, qi) => {
+          if (qi === 0) return part.mesh
+          const cloned = part.mesh.clone(`${part.mesh.name}_q${qi}`, null, true)
+          cloned.isPickable = false
+          cloned.alwaysSelectAsActiveMesh = false
+          return cloned
+        })
+
+        for (let qi = 0; qi < activeQuads.length; qi++) {
+          const qSpots = activeQuads[qi]
+          const qMesh = quadMeshes[qi]
+          if (!qSpots || !qMesh) continue
+
+          const buffer = new Float32Array(qSpots.length * 16)
+          for (let i = 0; i < qSpots.length; i++) {
+            const s = qSpots[i]
+            if (!s) continue
+            const wMat = Matrix.Compose(
+              new Vector3(s.height * s.widthMul, s.height, s.height * s.widthMul),
+              Quaternion.FromEulerAngles(s.tiltX, s.rotY, s.tiltZ),
+              new Vector3(s.x, s.y - 0.25, s.z),
+            )
+            part.preTransform.multiply(wMat).copyToArray(buffer, i * 16)
+          }
+
+          qMesh.thinInstanceSetBuffer('matrix', buffer, 16, true)
+          qMesh.thinInstanceCount = qSpots.length
+          qMesh.alwaysSelectAsActiveMesh = false
+          qMesh.thinInstanceRefreshBoundingInfo(true)
+          qMesh.freezeWorldMatrix()
         }
-        part.mesh.thinInstanceSetBuffer('matrix', buffer, 16, true)
-        part.mesh.thinInstanceCount = worldMats.length
       }
     } catch (err) {
       console.warn(`[TreeSystem] Failed to load ${fileName}:`, err)
@@ -268,7 +289,7 @@ export class TreeSystem {
       m.rotationQuaternion = null
       m.rotation.set(0, 0, 0)
       m.scaling.set(1, 1, 1)
-      m.alwaysSelectAsActiveMesh = true
+      m.alwaysSelectAsActiveMesh = false
       m.isPickable = false
       parts.push({ mesh: m, preTransform })
     }
@@ -289,7 +310,7 @@ export class TreeSystem {
     return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
   }
 
-  private generate325GlbForest(): {
+  private generate170GlbForest(): {
     pineSpots: TreePlacement[]
     leafySpots: TreePlacement[]
     twistedSpots: TreePlacement[]
@@ -347,7 +368,7 @@ export class TreeSystem {
       for (let k = 0; k < 16; k++) shadowMatrices.push(sm[k] ?? 0)
     }
 
-    // 1. Hand-picked 16 heavy landmark trees around HQ, Bridges, Village, Port, Airfield
+    // 1. Hand-picked 14 heavy landmark trees around HQ, Bridges, Village, Port, Airfield
     const landmarkHeavy: Array<{ type: 'leafy' | 'twisted'; x: number; z: number; h: number; rot: number }> = [
       { type: 'leafy', x: -70, z: -14, h: 10.8, rot: 0.6 },
       { type: 'leafy', x: 78, z: -10, h: 11.2, rot: 2.1 },
@@ -357,13 +378,11 @@ export class TreeSystem {
       { type: 'leafy', x: 342, z: 32, h: 11.2, rot: 1.4 },
       { type: 'twisted', x: 244, z: 44, h: 10.8, rot: 2.7 },
       { type: 'leafy', x: 476, z: 22, h: 11.0, rot: 0.4 },
-      { type: 'leafy', x: 346, z: 62, h: 10.6, rot: 1.6 },
       { type: 'twisted', x: 454, z: 72, h: 11.2, rot: 2.1 },
       { type: 'leafy', x: -64, z: 316, h: 11.0, rot: 0.9 },
       { type: 'twisted', x: 68, z: 318, h: 10.6, rot: 2.5 },
       { type: 'leafy', x: 28, z: -175, h: 11.2, rot: 1.6 },
       { type: 'leafy', x: -28, z: 165, h: 10.8, rot: 2.3 },
-      { type: 'leafy', x: 30, z: 172, h: 11.0, rot: 0.7 },
       { type: 'twisted', x: -195, z: -348, h: 11.4, rot: 1.9 },
     ]
 
@@ -428,11 +447,11 @@ export class TreeSystem {
       return { x, y, z }
     }
 
-    // 2. Fill remaining heavy GLB trees up to exact 50 total
+    // 2. Fill remaining heavy GLB trees up to exact 30 total
     let attempts = 0
-    while (leafySpots.length + twistedSpots.length < 50 && attempts < 6000) {
+    while (leafySpots.length + twistedSpots.length < 30 && attempts < 4000) {
       attempts++
-      const pt = pickSpot(80)
+      const pt = pickSpot(100)
       if (!pt) continue
       const rotY = rand() * Math.PI * 2
       const height = 9.8 + rand() * 3.2
@@ -452,11 +471,11 @@ export class TreeSystem {
       addShadow(pt.x, pt.y, pt.z, height, rotY)
     }
 
-    // 3. Place exact 275 lightweight green pine GLB trees (tree_2.glb)
+    // 3. Place exact 140 lightweight green pine GLB trees (tree_2.glb)
     attempts = 0
-    while (pineSpots.length < 275 && attempts < 18000) {
+    while (pineSpots.length < 140 && attempts < 10000) {
       attempts++
-      const pt = pickSpot(44)
+      const pt = pickSpot(64)
       if (!pt) continue
       const rotY = rand() * Math.PI * 2
       const height = 11.2 + rand() * 5.2
@@ -504,4 +523,5 @@ export class TreeSystem {
       return s / 4294967296
     }
   }
-      }
+  }
+        
