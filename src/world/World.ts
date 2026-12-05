@@ -1,6 +1,5 @@
 import {
   Color3,
-  Color4,
   Mesh,
   MeshBuilder,
   Scene,
@@ -18,6 +17,7 @@ import { WaterSystem } from './water/WaterSystem'
 import { RoadSystem } from './RoadSystem'
 import { BuildingSystem } from './buildings/BuildingSystem'
 import { EnvironmentProps } from './EnvironmentProps'
+import { SkyWeatherSystem } from './SkyWeatherSystem'
 import type { GraphicsQuality } from '../core/GameConfig'
 import { GraphicsPresets } from '../core/GameConfig'
 
@@ -32,6 +32,7 @@ export class World {
   private readonly roads: RoadSystem
   private readonly buildings: BuildingSystem
   private readonly props: EnvironmentProps
+  private readonly skyWeather: SkyWeatherSystem
 
   constructor(scene: Scene) {
     this.scene = scene
@@ -45,6 +46,7 @@ export class World {
     this.roads = new RoadSystem(scene, (x, z) => this.terrain.getHeightAt(x, z))
     this.buildings = new BuildingSystem(scene, (x, z) => this.terrain.getHeightAt(x, z))
     this.props = new EnvironmentProps(scene, (x, z) => this.terrain.getHeightAt(x, z))
+    this.skyWeather = new SkyWeatherSystem(scene)
 
     // Brighten building plaster walls so shaded sides stay crisp and readable
     const wallMat = scene.getMaterialByName('buildingPlasterMat')
@@ -55,7 +57,6 @@ export class World {
   }
 
   build(): void {
-    this.applySkyAndFog()
     this.enhanceTerrainDetail()
     this.createStructures()
     this.preventCameraGroundClip()
@@ -78,6 +79,7 @@ export class World {
     this.roads.setQuality(quality)
     this.buildings.setQuality(quality)
     this.props.setQuality(quality)
+    this.skyWeather.setQuality(quality)
   }
 
   private enhanceTerrainDetail(): void {
@@ -85,8 +87,6 @@ export class World {
     grassTex.uScale = 120
     grassTex.vScale = 120
 
-    // Only apply grass to vertex-colored terrain without an existing texture
-    // so roads, building walls, containers, and sandbags keep their own textures
     for (const mesh of this.scene.meshes) {
       if (
         mesh.isVerticesDataPresent(VertexBuffer.ColorKind) &&
@@ -108,13 +108,6 @@ export class World {
         cam.position.y = minY
       }
     })
-  }
-
-  private applySkyAndFog(): void {
-    this.scene.clearColor = new Color4(0.46, 0.72, 0.95, 1)
-    this.scene.fogMode = Scene.FOGMODE_EXP2
-    this.scene.fogColor = new Color3(0.58, 0.78, 0.94)
-    this.scene.fogDensity = 0.00045
   }
 
   private createStructures(): void {
@@ -311,5 +304,5 @@ export class World {
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
     return mat
   }
-      }
-        
+                             }
+          
