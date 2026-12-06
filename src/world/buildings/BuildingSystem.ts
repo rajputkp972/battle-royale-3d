@@ -148,7 +148,9 @@ export class BuildingSystem {
 
   setQuality(_quality: GraphicsQuality): void {
     this.containersMesh.setEnabled(true)
-      }  private async loadGlbBuildings(scene: Scene): Promise<void> {
+  }
+
+  private async loadGlbBuildings(scene: Scene): Promise<void> {
     const assets = AssetManager.forScene(scene)
     const folder = '/assets/buildings/'
 
@@ -179,9 +181,117 @@ export class BuildingSystem {
 
       // 3-story town buildings (building_1.glb - 13.5m)
       { file: 'building_1.glb', x: 52, z: 22, rotY: -1.57, targetHeight: 13.5 },
-      { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5
-        
-    private addWorldBox(
+      { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5 },
+      { file: 'building_1.glb', x: -265, z: -286, rotY: 0.25, targetHeight: 13.5 },
+    ]
+
+    await Promise.all(
+      placements.map(async (p) => {
+        const gy = this.getHeightAt(p.x, p.z) - 0.15
+        const wrapper = await assets.placeModel(
+          folder,
+          p.file,
+          new Vector3(p.x, gy, p.z),
+          p.rotY,
+          { targetHeight: p.targetHeight, fixPbrMaterials: true },
+        )
+        if (wrapper && p.file !== 'watchtower.glb') {
+          this.openGlbDoors(wrapper)
+        }
+      }),
+    )
+  }
+
+  private openGlbDoors(wrapper: TransformNode): void {
+    const meshes = wrapper.getChildMeshes(false)
+    if (meshes.length <= 1) return
+    for (const m of meshes) {
+      const name = m.name.toLowerCase()
+      const matName = m.material?.name?.toLowerCase() ?? ''
+      if (name.includes('door') || name.includes('gate') || matName.includes('door')) {
+        m.isVisible = false
+        m.isPickable = false
+        m.checkCollisions = false
+        m.setEnabled(false)
+      }
+    }
+  }
+
+  private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
+    const gy = this.getHeightAt(wt.x, wt.z)
+    const empty: Mesh[] = []
+    const ctx: BuildContext = {
+      scene,
+      walls: empty,
+      floors: empty,
+      roofs: empty,
+      wood,
+      origin: new Vector3(wt.x, gy, wt.z),
+      rotY: wt.rotY,
+    }
+
+    const platformY = wt.targetHeight * 0.59
+    const halfTower = wt.targetHeight * 0.18
+    const sx1 = -halfTower - 1.85
+    const sx2 = -halfTower - 0.1
+    const zStart = -6.8
+    const zEnd = 1.6
+    const steps = 24
+
+    const cos = Math.cos(wt.rotY)
+    const sin = Math.sin(wt.rotY)
+    const stairMidX = (sx1 + sx2) * 0.5
+    const startWorldX = wt.x + stairMidX * cos + zStart * sin
+    const startWorldZ = wt.z - stairMidX * sin + zStart * cos
+    const startLocalGroundY = Math.min(0, this.getHeightAt(startWorldX, startWorldZ) - gy)
+
+    for (let i = 0; i < steps; i++) {
+      const t0 = i / steps
+      const t1 = (i + 1) / steps
+      const za = zStart + (zEnd - zStart) * t0
+      const zb = zStart + (zEnd - zStart) * t1
+      const z1 = Math.min(za, zb) - 0.04
+      const z2 = Math.max(za, zb) + 0.04
+      const sy2 = startLocalGroundY + (platformY - startLocalGroundY) * t1
+      const sy1 = i === 0 ? startLocalGroundY - 0.8 : Math.max(startLocalGroundY - 0.5, sy2 - 0.36)
+      this.addLocalBox(ctx, wood, sx1, sy1, z1, sx2, sy2, z2)
+
+      if (i % 4 === 0 || i === steps - 1) {
+        this.addLocalBox(ctx, wood, sx1, sy2, z1, sx1 + 0.14, sy2 + 1.05, z1 + 0.14)
+      }
+    }
+
+    this.addLocalBox(
+      ctx,
+      wood,
+      sx1 - 0.05,
+      platformY - 0.35,
+      zEnd - 0.1,
+      -halfTower + 0.85,
+      platformY,
+      zEnd + 1.8,
+    )
+    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY, zEnd + 1.66, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
+    this.addLocalBox(
+      ctx,
+      wood,
+      sx1 - 0.05,
+      platformY + 0.9,
+      zEnd + 1.66,
+      -halfTower + 0.5,
+      platformY + 1.05,
+      zEnd + 1.8,
+    )
+    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY + 0.9, zEnd - 0.1, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
+
+    const postBottomY = startLocalGroundY - 2.2
+    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd + 1.45, sx1 + 0.25, platformY, zEnd + 1.75)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd - 0.05, sx1 + 0.25, platformY, zEnd + 0.25)
+    const midZ = (zStart + zEnd) * 0.5
+    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, midZ - 0.15, sx1 + 0.25, platformY * 0.5, midZ + 0.15)
+        }
+
+  private addWorldBox(
     scene: Scene,
     list: Mesh[],
     name: string,
@@ -282,8 +392,9 @@ export class BuildingSystem {
       curZ = op.end
     }
     this.addLocalBox(ctx, ctx.walls, x1, yStart, curZ, x2, yEnd, zEnd)
-      }
-                 private addEnterableHouse(
+  }
+
+  private addEnterableHouse(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -454,8 +565,9 @@ export class BuildingSystem {
       rotY,
       -slope,
     )
-                     }
-                                        private addWalkInContainer(
+      }
+
+  private addWalkInContainer(
     scene: Scene,
     containers: Mesh[],
     x: number,
@@ -559,7 +671,8 @@ export class BuildingSystem {
       }
     }
   }
-    private buildNorthWestAirfield(
+
+  private buildNorthWestAirfield(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -664,4 +777,4 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-    }
+                     }
