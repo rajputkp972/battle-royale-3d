@@ -57,7 +57,7 @@ export class RoadSystem {
 
     const roadMesh = this.buildRoadNetwork(scene)
     roadMesh.material = roadMat
-    roadMesh.isPickable = false
+    roadMesh.isPickable = true
 
     const builtBridges = this.buildTwinBridges(scene, concreteMat, railMat)
     this.bridgeRailMesh = builtBridges.rails
@@ -84,20 +84,19 @@ export class RoadSystem {
   }
 
   private sampleRoadHeight(x: number, z: number): number {
-    const baseY = Math.max(0.58, this.getHeightAt(x, z) + 0.18)
+    const baseY = Math.max(0.58, this.getHeightAt(x, z) + 0.16)
 
     for (let i = 0; i < this.bridges.length; i++) {
       const b = this.bridges[i]
       if (!b) continue
       const dz = Math.abs(z - b.z)
       const dx = Math.abs(x - b.centerX)
-      if (dz < 9 && dx < 38) {
-        if (dx <= 23) {
-          return b.deckY + 0.06
+      if (dz < 9 && dx < 40) {
+        if (dx <= 24) {
+          return b.deckY + 0.05
         }
-        const t = 1 - (dx - 23) / 15
-        const smooth = t * t * (3 - 2 * t)
-        return baseY * (1 - smooth) + (b.deckY + 0.06) * smooth
+        const t = 1 - (dx - 24) / 16
+        return baseY * (1 - t) + (b.deckY + 0.05) * t
       }
     }
 
@@ -177,7 +176,7 @@ export class RoadSystem {
     width: number,
   ): Mesh {
     const densePoints: Vector3[] = []
-    const stepSpacing = 6.0
+    const stepSpacing = 3.0
 
     for (let i = 0; i < controlPoints.length - 1; i++) {
       const p0 = controlPoints[i]
@@ -223,28 +222,31 @@ export class RoadSystem {
       const rxPos = curr.x + rx * halfW
       const rzPos = curr.z + rz * halfW
 
+      const leftY = this.sampleRoadHeight(lx, lz)
       const centerY = this.sampleRoadHeight(curr.x, curr.z)
-      const leftY = Math.max(centerY, this.sampleRoadHeight(lx, lz))
-      const rightY = Math.max(centerY, this.sampleRoadHeight(rxPos, rzPos))
+      const rightY = this.sampleRoadHeight(rxPos, rzPos)
 
       positions.push(lx, leftY, lz)
+      positions.push(curr.x, centerY, curr.z)
       positions.push(rxPos, rightY, rzPos)
 
       const vCoord = distAccum / 14
       uvs.push(0, vCoord)
+      uvs.push(0.5, vCoord)
       uvs.push(1, vCoord)
 
       if (i < densePoints.length - 1) {
-        const row0 = i * 2
-        const row1 = (i + 1) * 2
+        const row0 = i * 3
+        const row1 = (i + 1) * 3
         indices.push(row0, row1, row0 + 1)
         indices.push(row0 + 1, row1, row1 + 1)
+        indices.push(row0 + 1, row1 + 1, row0 + 2)
+        indices.push(row0 + 2, row1 + 1, row1 + 2)
       }
     }
 
     const normals: number[] = []
     VertexData.ComputeNormals(positions, indices, normals)
-    // Ensure road normals point upward so sun/sky lighting shows asphalt texture cleanly
     for (let n = 0; n < normals.length; n += 3) {
       if ((normals[n + 1] ?? 0) < 0) {
         normals[n] = -(normals[n] ?? 0)
@@ -273,6 +275,7 @@ export class RoadSystem {
     const railParts: Mesh[] = []
     const spanLen = 48
     const deckWidth = 10.6
+    const rampHoriz = 16
 
     for (let i = 0; i < this.bridges.length; i++) {
       const b = this.bridges[i]
@@ -286,30 +289,38 @@ export class RoadSystem {
       slab.bakeTransformIntoVertices(Matrix.Translation(b.centerX, b.deckY - 0.38, b.z))
       deckParts.push(slab)
 
+      const westGroundY = Math.max(0.58, this.getHeightAt(b.centerX - 40, b.z))
+      const dyW = b.deckY - westGroundY
+      const lenW = Math.hypot(rampHoriz, dyW) + 0.6
+      const angleW = Math.atan2(dyW, rampHoriz)
       const westRamp = MeshBuilder.CreateBox(
         `bridgeWestRamp_${i}`,
-        { width: 14, height: 0.6, depth: deckWidth },
+        { width: lenW, height: 0.6, depth: deckWidth },
         scene,
       )
       westRamp.bakeTransformIntoVertices(
         Matrix.Compose(
           Vector3.One(),
-          Quaternion.FromEulerAngles(0, 0, 0.11),
-          new Vector3(b.centerX - spanLen * 0.5 - 6.2, b.deckY - 1.05, b.z),
+          Quaternion.FromEulerAngles(0, 0, angleW),
+          new Vector3(b.centerX - 32, (westGroundY + b.deckY) * 0.5 - 0.3, b.z),
         ),
       )
       deckParts.push(westRamp)
 
+      const eastGroundY = Math.max(0.58, this.getHeightAt(b.centerX + 40, b.z))
+      const dyE = b.deckY - eastGroundY
+      const lenE = Math.hypot(rampHoriz, dyE) + 0.6
+      const angleE = Math.atan2(dyE, rampHoriz)
       const eastRamp = MeshBuilder.CreateBox(
         `bridgeEastRamp_${i}`,
-        { width: 14, height: 0.6, depth: deckWidth },
+        { width: lenE, height: 0.6, depth: deckWidth },
         scene,
       )
       eastRamp.bakeTransformIntoVertices(
         Matrix.Compose(
           Vector3.One(),
-          Quaternion.FromEulerAngles(0, 0, -0.11),
-          new Vector3(b.centerX + spanLen * 0.5 + 6.2, b.deckY - 1.05, b.z),
+          Quaternion.FromEulerAngles(0, 0, -angleE),
+          new Vector3(b.centerX + 32, (eastGroundY + b.deckY) * 0.5 - 0.3, b.z),
         ),
       )
       deckParts.push(eastRamp)
@@ -373,3 +384,4 @@ export class RoadSystem {
     return { deck: mergedDeck, rails: mergedRails }
   }
       }
+            
