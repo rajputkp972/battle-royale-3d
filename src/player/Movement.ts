@@ -1,4 +1,4 @@
-import { Ray, Scene, Vector3 } from '@babylonjs/core'
+import { AbstractMesh, Ray, Scene, Vector3 } from '@babylonjs/core'
 import { Character } from './Character'
 import { CharacterAnimation, CharacterAnimState } from './Animation'
 import { MovePad } from './MovePad'
@@ -8,7 +8,7 @@ export type PlayerStance = 'stand' | 'crouch' | 'prone'
 
 /**
  * Handles player locomotion, stance transitions, gravity/jumping,
- * smooth character rotation, terrain grounding, and obstacle collisions.
+ * smooth character rotation, terrain/surface grounding, and obstacle collisions.
  */
 export class Movement {
   private readonly scene: Scene
@@ -25,6 +25,8 @@ export class Movement {
   private readonly gravity = -20
   private readonly jumpSpeed = 7.4
   private readonly mapLimit = 600
+  private readonly maxStepUp = 0.85
+  private readonly maxSnapDown = 0.55
 
   constructor(
     scene: Scene,
@@ -112,7 +114,7 @@ export class Movement {
       const dirX = moveX / moveLen
       const dirZ = moveZ / moveLen
 
-      // Task 34: Smooth character rotation toward movement direction
+      // Smooth character rotation toward movement direction
       const targetYaw = Math.atan2(dirX, dirZ)
       this.character.rotationY = this.lerpAngle(
         this.character.rotationY,
@@ -120,7 +122,7 @@ export class Movement {
         Math.min(1, dt * 12),
       )
 
-      // Task 37: Horizontal obstacle collision check
+      // Horizontal obstacle collision check
       const stepDist = speed * dt
       if (!this.isBlockedAhead(dirX, dirZ, stepDist + 0.45)) {
         const nextX = Math.max(-this.mapLimit, Math.min(this.mapLimit, this.character.position.x + dirX * stepDist))
@@ -132,23 +134,76 @@ export class Movement {
       animState = this.stance === 'stand' ? 'idle' : this.stance
     }
 
-    // Vertical gravity & terrain grounding
-    const groundY = this.getHeightAt(this.character.position.x, this.character.position.z)
+    // Vertical gravity & surface/terrain grounding (roads, bridges, stairs, floors, crates)
+    const supportY = this.getSupportHeight(
+      this.character.position.x,
+      this.character.position.z,
+      this.character.position.y,
+    )
+
     if (!this.isGrounded) {
       this.velocityY += this.gravity * dt
       this.character.position.y += this.velocityY * dt
-      if (this.character.position.y <= groundY) {
-        this.character.position.y = groundY
+      if (this.character.position.y <= supportY) {
+        this.character.position.y = supportY
         this.velocityY = 0
         this.isGrounded = true
       } else {
         animState = 'jump'
       }
     } else {
-      this.character.position.y = groundY
+      const dropDist = this.character.position.y - supportY
+      if (dropDist > this.maxSnapDown) {
+        // Walked off a ledge/bridge/crate: fall smoothly with gravity
+        this.isGrounded = false
+        this.velocityY = 0
+      } else {
+        // Smoothly follow slopes, roads, and stairs
+        const blend = Math.min(1, dt * 22)
+        this.character.position.y += (supportY - this.character.position.y) * blend
+      }
     }
 
     this.animation.update(dt, animState, isMoving)
+  }
+
+  /**
+   * Finds the highest walkable surface beneath the player (terrain, roads, bridges,
+   * stairs, crates, or house floors) without snapping to roofs overhead.
+   */
+  private getSupportHeight(x: number, z: number, currentY: number): number {
+    const terrainY = this.getHeightAt(x, z)
+    const probeOriginY = Math.max(currentY, terrainY) + this.maxStepUp
+    const rayLength = this.maxStepUp + 4.5
+
+    const ray = new Ray(new Vector3(x, probeOriginY, z), new Vector3(0, -1, 0), rayLength)
+    const hit = this.scene.pickWithRay(ray, (mesh) => this.isWalkableMesh(mesh))
+
+    if (hit && hit.hit && hit.pickedPoint) {
+      const normal = hit.getNormal(true)
+      // Accept surfaces that are reasonably flat/walkable (floors, stairs, ramps, roads)
+      if (!normal || normal.y > 0.45) {
+        return Math.max(terrainY, hit.pickedPoint.y)
+      }
+    }
+
+    return terrainY
+  }
+
+  private isWalkableMesh(mesh: AbstractMesh): boolean {
+    if (!mesh.isPickable || !mesh.isEnabled() || !mesh.isVisible) return false
+    const name = mesh.name.toLowerCase()
+    if (
+      name.includes('water') ||
+      name.includes('cloud') ||
+      name.includes('sky') ||
+      name.includes('leaf') ||
+      name.includes('leaves') ||
+      name.includes('foliage')
+    ) {
+      return false
+    }
+    return true
   }
 
   private isBlockedAhead(dirX: number, dirZ: number, checkDist: number): boolean {
@@ -161,7 +216,7 @@ export class Movement {
     const ray = new Ray(origin, new Vector3(dirX, 0, dirZ), checkDist)
     const hit = this.scene.pickWithRay(
       ray,
-      (mesh) => mesh.isPickable && mesh.isEnabled() && mesh.isVisible,
+      (mesh) => this.isWalkableMesh(mesh),
     )
     if (!hit || !hit.hit) return false
 
@@ -176,4 +231,4 @@ export class Movement {
     if (diff < -Math.PI) diff += Math.PI * 2
     return current + diff * t
   }
-}
+          }
