@@ -55,9 +55,17 @@ export class Movement {
     if (input.crouchToggled) {
       this.stance = this.stance === 'crouch' ? 'stand' : 'crouch'
       this.movePad.setStanceHighlight(this.stance)
+      if (this.stance === 'crouch') this.movePad.setSprint(false)
     }
     if (input.proneToggled) {
       this.stance = this.stance === 'prone' ? 'stand' : 'prone'
+      this.movePad.setStanceHighlight(this.stance)
+      if (this.stance === 'prone') this.movePad.setSprint(false)
+    }
+
+    // Pressing RUN while crouched/prone automatically stands the player up
+    if (input.sprintJustEnabled && this.stance !== 'stand') {
+      this.stance = 'stand'
       this.movePad.setStanceHighlight(this.stance)
     }
 
@@ -168,5 +176,4 @@ export class Movement {
     if (diff < -Math.PI) diff += Math.PI * 2
     return current + diff * t
   }
-      }
-                 
+}
