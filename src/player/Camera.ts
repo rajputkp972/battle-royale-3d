@@ -1,8 +1,8 @@
-import { ArcRotateCamera, Ray, Scalar, Scene, Vector3 } from '@babylonjs/core'
+import { AbstractMesh, ArcRotateCamera, Ray, Scalar, Scene, Vector3 } from '@babylonjs/core'
 
 /**
  * Over-the-shoulder Third-Person Camera with smooth player follow
- * and automatic wall + terrain collision prevention.
+ * and automatic wall, bridge, and terrain-slope collision prevention.
  */
 export class Camera {
   readonly camera: ArcRotateCamera
@@ -12,7 +12,8 @@ export class Camera {
   private followHeightOffset: (() => number) | null = null
 
   private readonly desiredRadius = 5.4
-  private readonly minCollisionRadius = 1.35
+  private readonly minCollisionRadius = 0.55
+  private readonly shoulderOffset = 0.42
   private readonly smoothTarget = new Vector3(0, 2, 0)
   private hasInitializedTarget = false
 
@@ -26,12 +27,12 @@ export class Camera {
       new Vector3(0, 2, 0),
       scene,
     )
-    this.camera.minZ = 0.35
+    this.camera.minZ = 0.15
     this.camera.maxZ = 1800
     this.camera.lowerRadiusLimit = this.minCollisionRadius
     this.camera.upperRadiusLimit = 7.5
     this.camera.lowerBetaLimit = 0.38
-    this.camera.upperBetaLimit = Math.PI / 2 + 0.25
+    this.camera.upperBetaLimit = Math.PI / 2 + 0.12
     this.camera.panningSensibility = 0
     this.camera.wheelPrecision = 9999 // keep stable TPS distance
     this.camera.pinchPrecision = 9999 // avoid accidental mobile pinch zoom
@@ -75,10 +76,22 @@ export class Camera {
     const heightOffset = this.followHeightOffset ? this.followHeightOffset() : 1.55
     const basis = this.getHorizontalBasis()
 
-    // Slight right-shoulder offset for PUBG / Free Fire framing
-    const goalX = pos.x + basis.rightX * 0.42
+    // Check right-shoulder clearance from player center so target never enters a wall
+    const centerOrigin = new Vector3(pos.x, pos.y + heightOffset, pos.z)
+    let safeShoulder = this.shoulderOffset
+    const shoulderRay = new Ray(
+      centerOrigin,
+      new Vector3(basis.rightX, 0, basis.rightZ),
+      this.shoulderOffset + 0.2,
+    )
+    const shoulderHit = this.scene.pickWithRay(shoulderRay, (mesh) => this.isCameraBlocker(mesh))
+    if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.05) {
+      safeShoulder = Math.max(0, shoulderHit.distance - 0.2)
+    }
+
+    const goalX = pos.x + basis.rightX * safeShoulder
     const goalY = pos.y + heightOffset
-    const goalZ = pos.z + basis.rightZ * 0.42
+    const goalZ = pos.z + basis.rightZ * safeShoulder
 
     if (!this.hasInitializedTarget) {
       this.smoothTarget.set(goalX, goalY, goalZ)
@@ -92,7 +105,7 @@ export class Camera {
 
     this.camera.target.copyFrom(this.smoothTarget)
 
-    // Camera wall & terrain collision raycast
+    // Direction from target toward camera position
     const sinB = Math.sin(this.camera.beta)
     const cosB = Math.cos(this.camera.beta)
     const dir = new Vector3(
@@ -103,32 +116,59 @@ export class Camera {
 
     let targetRadius = this.desiredRadius
 
-    const ray = new Ray(this.smoothTarget, dir, this.desiredRadius)
-    const hit = this.scene.pickWithRay(
-      ray,
-      (mesh) => mesh.isPickable && mesh.isEnabled() && mesh.isVisible,
-    )
-    if (hit && hit.hit && hit.distance > 0.1) {
-      targetRadius = Math.max(this.minCollisionRadius, hit.distance - 0.35)
+    // Wall, bridge, and structure collision raycast
+    const ray = new Ray(this.smoothTarget, dir, this.desiredRadius + 0.25)
+    const hit = this.scene.pickWithRay(ray, (mesh) => this.isCameraBlocker(mesh))
+    if (hit && hit.hit && hit.distance > 0.05) {
+      targetRadius = Math.max(this.minCollisionRadius, hit.distance - 0.32)
     }
 
-    // Prevent camera from dipping under terrain slopes
+    // Prevent camera from dipping under hills or terrain slopes (works even when looking slightly down/up)
     if (this.getHeightAt) {
-      const camX = this.smoothTarget.x + dir.x * targetRadius
-      const camZ = this.smoothTarget.z + dir.z * targetRadius
-      const camY = this.smoothTarget.y + dir.y * targetRadius
-      const groundY = this.getHeightAt(camX, camZ)
-      if (camY < groundY + 0.55) {
-        const safeRatio = Math.max(0.28, (this.smoothTarget.y - (groundY + 0.55)) / Math.max(0.2, -dir.y * targetRadius))
-        targetRadius = Math.max(this.minCollisionRadius, Math.min(targetRadius, targetRadius * safeRatio))
+      const minClearance = 0.52
+      const steps = 4
+      for (let i = 1; i <= steps; i++) {
+        const testDist = (targetRadius * i) / steps
+        const camX = this.smoothTarget.x + dir.x * testDist
+        const camZ = this.smoothTarget.z + dir.z * testDist
+        const camY = this.smoothTarget.y + dir.y * testDist
+        const groundY = this.getHeightAt(camX, camZ)
+
+        if (camY < groundY + minClearance) {
+          targetRadius = Math.max(this.minCollisionRadius, testDist - 0.45)
+          break
+        }
       }
     }
 
-    const zoomSpeed = targetRadius < this.camera.radius ? 20 : 8
-    this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * zoomSpeed))
+    // Snap in quickly when blocked to prevent wall/ground flashes; ease out smoothly when clear
+    if (targetRadius < this.camera.radius) {
+      this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * 35))
+      if (this.camera.radius - targetRadius < 0.08) {
+        this.camera.radius = targetRadius
+      }
+    } else {
+      this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * 7))
+    }
+  }
+
+  private isCameraBlocker(mesh: AbstractMesh): boolean {
+    if (!mesh.isPickable || !mesh.isEnabled() || !mesh.isVisible) return false
+    const name = mesh.name.toLowerCase()
+    if (
+      name.includes('water') ||
+      name.includes('cloud') ||
+      name.includes('sky') ||
+      name.includes('leaf') ||
+      name.includes('leaves') ||
+      name.includes('foliage')
+    ) {
+      return false
+    }
+    return true
   }
 
   dispose(): void {
     this.camera.dispose()
   }
-      }
+}
