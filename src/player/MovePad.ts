@@ -3,6 +3,7 @@ export interface MoveInput {
   z: number
   magnitude: number
   sprint: boolean
+  sprintJustEnabled: boolean
   jumpPressed: boolean
   crouchToggled: boolean
   proneToggled: boolean
@@ -29,6 +30,7 @@ export class MovePad {
 
   private readonly keys = new Set<string>()
   private sprintToggle = false
+  private sprintJustEnabled = false
   private jumpQueued = false
   private crouchQueued = false
   private proneQueued = false
@@ -65,8 +67,10 @@ export class MovePad {
       this.jumpQueued = true
     })
     this.sprintBtn = this.makeActionButton('RUN', () => {
-      this.sprintToggle = !this.sprintToggle
-      this.updateToggleHighlight(this.sprintBtn, this.sprintToggle)
+      this.setSprint(!this.sprintToggle)
+      if (this.sprintToggle) {
+        this.sprintJustEnabled = true
+      }
     })
     this.crouchBtn = this.makeActionButton('CRH', () => {
       this.crouchQueued = true
@@ -88,6 +92,12 @@ export class MovePad {
     this.updateToggleHighlight(this.proneBtn, stance === 'prone')
   }
 
+  /** Enables or disables Auto-Run sprint toggle and updates button highlight. */
+  setSprint(active: boolean): void {
+    this.sprintToggle = active
+    this.updateToggleHighlight(this.sprintBtn, active)
+  }
+
   /** Reads movement + one-shot action flags for the current frame. */
   pollInput(): MoveInput {
     let x = this.joyX
@@ -102,10 +112,23 @@ export class MovePad {
     if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1
     if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1
 
-    if (kx !== 0 || kz !== 0) {
+    const hasKeyInput = kx !== 0 || kz !== 0
+    if (hasKeyInput) {
       const len = Math.hypot(kx, kz)
       x = kx / len
       z = kz / len
+      mag = 1
+    }
+
+    // Cancel Auto-Run if player pulls backward
+    if (this.sprintToggle && (this.joyZ < -0.25 || kz < 0)) {
+      this.setSprint(false)
+    }
+
+    // Auto-Run forward when RUN toggle is active and no manual input is given
+    if (this.sprintToggle && mag < 0.08 && !hasKeyInput) {
+      x = 0
+      z = 1
       mag = 1
     }
 
@@ -119,11 +142,13 @@ export class MovePad {
       z,
       magnitude: mag,
       sprint,
+      sprintJustEnabled: this.sprintJustEnabled,
       jumpPressed: this.jumpQueued,
       crouchToggled: this.crouchQueued,
       proneToggled: this.proneQueued,
     }
 
+    this.sprintJustEnabled = false
     this.jumpQueued = false
     this.crouchQueued = false
     this.proneQueued = false
@@ -238,4 +263,4 @@ export class MovePad {
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.key.toLowerCase())
   }
-}
+      }
