@@ -103,12 +103,10 @@ export class Movement {
       } else if (input.sprint) {
         speed = 8.4
         animState = 'sprint'
-      } else if (input.magnitude < 0.55) {
+            } else {
         speed = 2.8
         animState = 'walk'
-      } else {
-        speed = 5.6
-        animState = 'run'
+        
       }
 
       const dirX = moveX / moveLen
