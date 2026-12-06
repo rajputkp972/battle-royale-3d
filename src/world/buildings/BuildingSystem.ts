@@ -7,6 +7,7 @@ import {
   Scene,
   StandardMaterial,
   Texture,
+  TransformNode,
   Vector3,
   VertexData,
 } from '@babylonjs/core'
@@ -66,9 +67,9 @@ export class BuildingSystem {
     wallMat.specularColor = new Color3(0.05, 0.05, 0.05)
 
     const floorMat = new StandardMaterial('buildingConcreteFloorMat', scene)
-    floorMat.diffuseColor = new Color3(0.84, 0.82, 0.78)
-    floorMat.emissiveColor = new Color3(0.18, 0.18, 0.17)
-    floorMat.specularColor = new Color3(0.05, 0.05, 0.05)
+    floorMat.diffuseColor = new Color3(0.48, 0.47, 0.44)
+    floorMat.emissiveColor = new Color3(0.06, 0.06, 0.06)
+    floorMat.specularColor = new Color3(0.04, 0.04, 0.04)
 
     const roofTex = new Texture('/assets/textures/roof.jpg', scene)
     roofTex.uScale = 3
@@ -147,9 +148,7 @@ export class BuildingSystem {
 
   setQuality(_quality: GraphicsQuality): void {
     this.containersMesh.setEnabled(true)
-  }
-
-  private async loadGlbBuildings(scene: Scene): Promise<void> {
+      }  private async loadGlbBuildings(scene: Scene): Promise<void> {
     const assets = AssetManager.forScene(scene)
     const folder = '/assets/buildings/'
 
@@ -180,96 +179,9 @@ export class BuildingSystem {
 
       // 3-story town buildings (building_1.glb - 13.5m)
       { file: 'building_1.glb', x: 52, z: 22, rotY: -1.57, targetHeight: 13.5 },
-      { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5 },
-      { file: 'building_1.glb', x: -265, z: -286, rotY: 0.25, targetHeight: 13.5 },
-    ]
-
-    await Promise.all(
-      placements.map((p) => {
-        const gy = this.getHeightAt(p.x, p.z) - 0.15
-        return assets.placeModel(
-          folder,
-          p.file,
-          new Vector3(p.x, gy, p.z),
-          p.rotY,
-          { targetHeight: p.targetHeight, fixPbrMaterials: true },
-        )
-      }),
-    )
-  }
-
-  private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
-    const gy = this.getHeightAt(wt.x, wt.z)
-    const empty: Mesh[] = []
-    const ctx: BuildContext = {
-      scene,
-      walls: empty,
-      floors: empty,
-      roofs: empty,
-      wood,
-      origin: new Vector3(wt.x, gy, wt.z),
-      rotY: wt.rotY,
-    }
-
-    // Place stairs on the inner (-X) side climbing inward so they never clip HQ walls
-    const platformY = wt.targetHeight * 0.59
-    const halfTower = wt.targetHeight * 0.18
-    const sx1 = -halfTower - 1.85
-    const sx2 = -halfTower - 0.1
-    const zStart = -6.8
-    const zEnd = 1.6
-    const steps = 24
-
-    for (let i = 0; i < steps; i++) {
-      const t0 = i / steps
-      const t1 = (i + 1) / steps
-      const za = zStart + (zEnd - zStart) * t0
-      const zb = zStart + (zEnd - zStart) * t1
-      const z1 = Math.min(za, zb) - 0.04
-      const z2 = Math.max(za, zb) + 0.04
-      const sy2 = platformY * t1
-      const sy1 = Math.max(-0.5, sy2 - 0.34)
-      this.addLocalBox(ctx, wood, sx1, sy1, z1, sx2, sy2, z2)
-
-      // Outer handrail posts every 4 steps
-      if (i % 4 === 0 || i === steps - 1) {
-        this.addLocalBox(ctx, wood, sx1, sy2, z1, sx1 + 0.14, sy2 + 1.05, z1 + 0.14)
-      }
-    }
-
-    // Top landing connecting cleanly into the watchtower upper floor
-    this.addLocalBox(
-      ctx,
-      wood,
-      sx1 - 0.05,
-      platformY - 0.35,
-      zEnd - 0.1,
-      -halfTower + 0.85,
-      platformY,
-      zEnd + 1.8,
-    )
-    // Landing outer railing
-    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY, zEnd + 1.66, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
-    this.addLocalBox(
-      ctx,
-      wood,
-      sx1 - 0.05,
-      platformY + 0.9,
-      zEnd + 1.66,
-      -halfTower + 0.5,
-      platformY + 1.05,
-      zEnd + 1.8,
-    )
-    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY + 0.9, zEnd - 0.1, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
-
-    // Ground support posts under landing & mid-stair
-    this.addLocalBox(ctx, wood, sx1 - 0.05, -1.2, zEnd + 1.45, sx1 + 0.25, platformY, zEnd + 1.75)
-    this.addLocalBox(ctx, wood, sx1 - 0.05, -1.2, zEnd - 0.05, sx1 + 0.25, platformY, zEnd + 0.25)
-    const midZ = (zStart + zEnd) * 0.5
-    this.addLocalBox(ctx, wood, sx1 - 0.05, -1.2, midZ - 0.15, sx1 + 0.25, platformY * 0.5, midZ + 0.15)
-  }
-
-  private addWorldBox(
+      { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5
+        
+    private addWorldBox(
     scene: Scene,
     list: Mesh[],
     name: string,
@@ -370,8 +282,8 @@ export class BuildingSystem {
       curZ = op.end
     }
     this.addLocalBox(ctx, ctx.walls, x1, yStart, curZ, x2, yEnd, zEnd)
-  }
-      private addEnterableHouse(
+      }
+                 private addEnterableHouse(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -392,8 +304,10 @@ export class BuildingSystem {
     const h3 = this.getHeightAt(x - hw, z + hd)
     const h4 = this.getHeightAt(x + hw, z + hd)
     const minCornerY = Math.min(hCenter, h1, h2, h3, h4)
-    const gy = (hCenter + minCornerY) * 0.5
-    const plinthDepth = Math.max(3.0, gy - minCornerY + 2.2)
+    const maxCornerY = Math.max(hCenter, h1, h2, h3, h4)
+
+    const gy = maxCornerY
+    const plinthDepth = Math.max(3.0, gy - minCornerY + 2.4)
 
     const ctx: BuildContext = {
       scene,
@@ -409,6 +323,11 @@ export class BuildingSystem {
     const f1Top = 3.35
 
     this.addLocalBox(ctx, floors, -hw - 0.15, -plinthDepth, -hd - 0.15, hw + 0.15, 0.2, hd + 0.15)
+
+    this.addLocalBox(ctx, floors, -1.2, -plinthDepth, -hd - 0.65, 1.2, 0.0, -hd - 0.15)
+    this.addLocalBox(ctx, floors, -1.2, -plinthDepth, -hd - 1.15, 1.2, -0.25, -hd - 0.65)
+    this.addLocalBox(ctx, floors, -1.1, -plinthDepth, hd + 0.15, 1.1, 0.0, hd + 0.65)
+    this.addLocalBox(ctx, floors, -1.1, -plinthDepth, hd + 0.65, 1.1, -0.25, hd + 1.15)
 
     const winX = Math.max(1.8, hw * 0.54)
     this.addWallZ(ctx, -hd + wt * 0.5, wt, -hw, hw, 0.2, f1Top, [
@@ -535,9 +454,8 @@ export class BuildingSystem {
       rotY,
       -slope,
     )
-  }
-
-  private addWalkInContainer(
+                     }
+                                        private addWalkInContainer(
     scene: Scene,
     containers: Mesh[],
     x: number,
@@ -641,8 +559,7 @@ export class BuildingSystem {
       }
     }
   }
-
-  private buildNorthWestAirfield(
+    private buildNorthWestAirfield(
     scene: Scene,
     walls: Mesh[],
     floors: Mesh[],
@@ -747,5 +664,4 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-      }
-                    
+    }
