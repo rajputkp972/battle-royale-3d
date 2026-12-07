@@ -250,5 +250,5 @@ export function terrainHeight(x: number, z: number): number {
   }
 
   return h
-        }
-      
+  }
+  
