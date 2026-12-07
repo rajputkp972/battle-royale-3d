@@ -95,11 +95,10 @@ export class TerrainSystem {
     const vertexCount = positions.length / 3
     const colors = new Float32Array(vertexCount * 4)
 
-    // Warm natural earthy soil palette (no green tint)
     const coastSand = new Color3(0.86, 0.78, 0.6)
     const warmSoil = new Color3(0.84, 0.68, 0.5)
     const dryClay = new Color3(0.72, 0.56, 0.4)
-    const riverMud = new Color3(0.46, 0.38, 0.29)
+    const riverBed = new Color3(0.22, 0.3, 0.32)
     const rock = new Color3(0.52, 0.47, 0.42)
     const slate = new Color3(0.4, 0.39, 0.4)
 
@@ -117,7 +116,6 @@ export class TerrainSystem {
       const grad = (Math.abs(hR - hL) + Math.abs(hU - hD)) / (2 * s)
       const slopeFactor = Math.min(grad / 0.55, 1)
 
-      // Subtle natural soil tone variation so ground looks rich, not flat
       const patch = valueNoise(x * 0.015, z * 0.015)
       const inlandSoil = blend(dryClay, warmSoil, patch)
 
@@ -126,8 +124,9 @@ export class TerrainSystem {
         const coastBlend = clamp01(inverseLerp(-3.5, 1.4, y))
         base = blend(coastSand, inlandSoil, coastBlend)
       } else {
-        const wetBank = clamp01(inverseLerp(-1.2, 0.55, y))
-        base = blend(riverMud, inlandSoil, wetBank)
+        // Dark wet blue-grey riverbed below water level
+        const wetBank = clamp01(inverseLerp(-0.65, 0.55, y))
+        base = blend(riverBed, inlandSoil, wetBank)
       }
 
       let final = blend(base, rock, slopeFactor * 0.65)
@@ -230,17 +229,17 @@ export function terrainHeight(x: number, z: number): number {
     h = h + (3.5 - h) * (1 - t)
   }
 
-  // Deep curved East River channel
+  // Waist-deep curved East River channel: bed at -0.75m, water at +0.20m => 0.95m deep (exact waist height)
   const riverX = getRiverCenterX(z)
   const dxRiver = Math.abs(x - riverX)
   const riverBankOuter = 30
-  const riverBedHalf = 11
+  const riverBedHalf = 12
   if (dxRiver < riverBankOuter) {
     const t =
       dxRiver <= riverBedHalf
         ? 1
         : smoothstep(clamp01((riverBankOuter - dxRiver) / (riverBankOuter - riverBedHalf)))
-    h = h + (-1.55 - h) * t
+    h = h + (-0.75 - h) * t
   }
 
   const islandRadius = 540
@@ -250,5 +249,4 @@ export function terrainHeight(x: number, z: number): number {
   }
 
   return h
-  }
-  
+      }
