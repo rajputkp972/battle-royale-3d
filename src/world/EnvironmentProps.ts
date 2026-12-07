@@ -12,6 +12,7 @@ import {
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../core/GameConfig'
 import { AssetManager } from '../core/AssetManager'
+import { getRiverCenterX } from './terrain/TerrainSystem'
 
 export class EnvironmentProps {
   private readonly getHeightAt: (x: number, z: number) => number
@@ -27,7 +28,8 @@ export class EnvironmentProps {
     rockTex.vScale = 2
     const rockMat = new StandardMaterial('islandRockMat', scene)
     rockMat.diffuseTexture = rockTex
-    rockMat.diffuseColor = new Color3(0.68, 0.67, 0.65)
+    rockMat.diffuseColor = new Color3(0.72, 0.71, 0.68)
+    rockMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
     rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
     const sandbagTex = new Texture('/assets/textures/sand.jpg', scene)
@@ -73,28 +75,28 @@ export class EnvironmentProps {
       targetHeight: number
       foliage?: boolean
     }> = [
-      // Medium & Large Boulders (rock_1.glb)
+      // Large Cover Boulders (rock_1.glb) - grounded solidly on terrain
       { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 4.5 },
-      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 7.2 },
-      { file: 'rock_1.glb', x: 252, z: 22, rotY: 0.9, targetHeight: 5.8 },
-      { file: 'rock_1.glb', x: 332, z: -24, rotY: 2.5, targetHeight: 8.0 },
-      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 4.0 },
-      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 6.5 },
+      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 6.5 },
+      { file: 'rock_1.glb', x: 242, z: 22, rotY: 0.9, targetHeight: 5.5 },
+      { file: 'rock_1.glb', x: 336, z: -24, rotY: 2.5, targetHeight: 7.0 },
+      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 4.2 },
+      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 6.0 },
 
-      // Cover Rocks (rock_2.glb) - Airfield rock moved clear of runway
+      // Cover Rocks (rock_2.glb)
       { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 3.5 },
-      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 5.5 },
-      { file: 'rock_2.glb', x: 248, z: -22, rotY: 1.4, targetHeight: 4.2 },
-      { file: 'rock_2.glb', x: 336, z: 20, rotY: 0.2, targetHeight: 6.8 },
+      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 5.0 },
+      { file: 'rock_2.glb', x: 242, z: -22, rotY: 1.4, targetHeight: 4.2 },
+      { file: 'rock_2.glb', x: 340, z: 20, rotY: 0.2, targetHeight: 6.0 },
       { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 5.0 },
-      { file: 'rock_2.glb', x: -250, z: -334, rotY: 1.6, targetHeight: 7.0 },
+      { file: 'rock_2.glb', x: -250, z: -334, rotY: 1.6, targetHeight: 6.5 },
 
       // Flower Bushes (bush_1.glb)
       { file: 'bush_1.glb', x: 18, z: -44, rotY: 0.5, targetHeight: 1.5, foliage: true },
       { file: 'bush_1.glb', x: -18, z: 44, rotY: 2.2, targetHeight: 1.6, foliage: true },
       { file: 'bush_1.glb', x: 44, z: -10, rotY: 1.0, targetHeight: 1.4, foliage: true },
       { file: 'bush_1.glb', x: -46, z: 8, rotY: 2.7, targetHeight: 1.5, foliage: true },
-      { file: 'bush_1.glb', x: 262, z: 16, rotY: 0.3, targetHeight: 1.5, foliage: true },
+      { file: 'bush_1.glb', x: 246, z: 16, rotY: 0.3, targetHeight: 1.5, foliage: true },
       { file: 'bush_1.glb', x: 346, z: -16, rotY: 1.9, targetHeight: 1.6, foliage: true },
       { file: 'bush_1.glb', x: 392, z: 22, rotY: 0.8, targetHeight: 1.4, foliage: true },
       { file: 'bush_1.glb', x: 424, z: -16, rotY: 2.4, targetHeight: 1.5, foliage: true },
@@ -104,7 +106,7 @@ export class EnvironmentProps {
       { file: 'plant_1.glb', x: -16, z: -43, rotY: 1.5, targetHeight: 0.85, foliage: true },
       { file: 'plant_1.glb', x: 16, z: 43, rotY: 2.6, targetHeight: 0.9, foliage: true },
       { file: 'plant_1.glb', x: 46, z: -22, rotY: 0.9, targetHeight: 0.85, foliage: true },
-      { file: 'plant_1.glb', x: 266, z: -14, rotY: 1.8, targetHeight: 0.9, foliage: true },
+      { file: 'plant_1.glb', x: 246, z: -14, rotY: 1.8, targetHeight: 0.9, foliage: true },
       { file: 'plant_1.glb', x: 350, z: 14, rotY: 3.1, targetHeight: 0.85, foliage: true },
       { file: 'plant_1.glb', x: 398, z: -12, rotY: 0.6, targetHeight: 0.9, foliage: true },
       { file: 'plant_1.glb', x: 416, z: 24, rotY: 2.1, targetHeight: 0.85, foliage: true },
@@ -112,7 +114,16 @@ export class EnvironmentProps {
 
     await Promise.all(
       placements.map((p) => {
-        const gy = this.getHeightAt(p.x, p.z) - 0.1
+        // Sample lowest nearby corner + sink base slightly so props NEVER float on slopes
+        const h0 = this.getHeightAt(p.x, p.z)
+        const h1 = this.getHeightAt(p.x + 1.5, p.z)
+        const h2 = this.getHeightAt(p.x - 1.5, p.z)
+        const h3 = this.getHeightAt(p.x, p.z + 1.5)
+        const h4 = this.getHeightAt(p.x, p.z - 1.5)
+        const minGround = Math.min(h0, h1, h2, h3, h4)
+        const sink = p.foliage ? 0.35 : Math.min(1.1, p.targetHeight * 0.24)
+        const gy = minGround - sink
+
         return assets.placeModel(
           folder,
           p.file,
@@ -126,10 +137,6 @@ export class EnvironmentProps {
         )
       }),
     )
-  }
-
-  private getRiverCenterX(z: number): number {
-    return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
   }
 
   private createOrganicBoulder(scene: Scene, seed: number): Mesh {
@@ -172,42 +179,44 @@ export class EnvironmentProps {
       return (s % 10000) / 10000
     }
 
+    // 260 large tactical cover boulders spread across ALL open grounds + hills
     let placed = 0
     let attempts = 0
-    while (placed < 165 && attempts < 900) {
+    while (placed < 260 && attempts < 2600) {
       attempts++
-      const x = (rand() - 0.5) * 1120
-      const z = (rand() - 0.5) * 1120
+      const x = (rand() - 0.5) * 1060
+      const z = (rand() - 0.5) * 1060
 
-      if (Math.hypot(x, z) < 42) continue
-      if (Math.hypot(x + 265, z + 305) < 75) continue
-      if (Math.abs(z) < 14 || Math.abs(x) < 14 || Math.abs(z - 260) < 14) continue
+      // Keep HQ, Airfield, Village, Port, Roads, and River clear
+      if (Math.hypot(x, z) < 52) continue
+      if (Math.hypot(x + 265, z + 305) < 82) continue
+      if (x > 348 && x < 465 && Math.abs(z) < 82) continue
+      if (Math.abs(x) < 68 && z > 340 && z < 425) continue
+      if (Math.abs(z) < 15 || Math.abs(x) < 15 || Math.abs(z - 260) < 15) continue
 
-      const riverX = this.getRiverCenterX(z)
-      const distToRiver = Math.abs(x - riverX)
-      if (distToRiver < 19) continue
+      const riverX = getRiverCenterX(z)
+      if (Math.abs(x - riverX) < 28) continue
 
       const y = this.getHeightAt(x, z)
-      if (y < 0.75) continue
-
-      const isHillOrShore = y > 9.5 || distToRiver < 34
-      if (!isHillOrShore && rand() > 0.25) continue
+      if (y < 0.9) continue
 
       const tmplIdx = placed % templates.length
       const tmpl = templates[tmplIdx]
       if (!tmpl) continue
 
-      const baseScale = y > 16 ? 1.8 + rand() * 2.6 : 0.85 + rand() * 1.65
-      const sx = baseScale * (0.9 + rand() * 0.45)
-      const sy = baseScale * (0.65 + rand() * 0.4)
-      const sz = baseScale * (0.9 + rand() * 0.45)
+      // Big player-sized cover boulders (2m - 4.8m tall)
+      const baseScale = y > 16 ? 2.4 + rand() * 2.8 : 1.75 + rand() * 2.4
+      const sx = baseScale * (0.95 + rand() * 0.5)
+      const sy = baseScale * (0.72 + rand() * 0.42)
+      const sz = baseScale * (0.95 + rand() * 0.5)
 
+      // Sink base firmly into ground so boulders never float on slopes
       const clone = tmpl.clone(`islandRock_${placed}`)
       clone.bakeTransformIntoVertices(
         Matrix.Compose(
           new Vector3(sx, sy, sz),
-          Quaternion.FromEulerAngles(rand() * 0.35, rand() * Math.PI * 2, rand() * 0.35),
-          new Vector3(x, y + sy * 0.22, z),
+          Quaternion.FromEulerAngles(rand() * 0.3, rand() * Math.PI * 2, rand() * 0.3),
+          new Vector3(x, y + sy * 0.12 - 0.35, z),
         ),
       )
       rockParts.push(clone)
@@ -281,9 +290,9 @@ export class EnvironmentProps {
     const coverSpots: Array<{ x: number; z: number; rot: number }> = [
       { x: -16, z: -34, rot: 0.1 },
       { x: 16, z: 34, rot: -0.1 },
-      { x: 255, z: -7, rot: 1.57 },
-      { x: 255, z: 7, rot: 1.57 },
-      { x: 325, z: -7, rot: 1.57 },
+      { x: 252, z: -7, rot: 1.57 },
+      { x: 252, z: 7, rot: 1.57 },
+      { x: 328, z: -7, rot: 1.57 },
       { x: 388, z: -2, rot: 0.2 },
       { x: 416, z: 12, rot: -0.3 },
       { x: -8, z: 365, rot: 0.0 },
@@ -316,5 +325,5 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-        }
-        
+       }
+      
