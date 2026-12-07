@@ -37,7 +37,7 @@ export class RoadSystem {
     roadMat.emissiveColor = new Color3(0.08, 0.08, 0.09)
     roadMat.specularColor = new Color3(0.06, 0.06, 0.06)
     roadMat.backFaceCulling = false
-    roadMat.zOffset = -2
+    roadMat.zOffset = -4
 
     const bridgeWallTex = new Texture('/assets/textures/wall.jpg', scene)
     bridgeWallTex.uScale = 3
@@ -45,12 +45,14 @@ export class RoadSystem {
 
     const concreteMat = new StandardMaterial('bridgeConcreteMat', scene)
     concreteMat.diffuseTexture = bridgeWallTex
-    concreteMat.diffuseColor = new Color3(0.82, 0.8, 0.76)
+    concreteMat.diffuseColor = new Color3(0.76, 0.75, 0.72)
+    concreteMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
     concreteMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
     const railMat = new StandardMaterial('bridgeRailMat', scene)
     railMat.diffuseTexture = bridgeWallTex
-    railMat.diffuseColor = new Color3(0.88, 0.84, 0.72)
+    railMat.diffuseColor = new Color3(0.86, 0.83, 0.74)
+    railMat.emissiveColor = new Color3(0.09, 0.09, 0.08)
     railMat.specularColor = new Color3(0.08, 0.08, 0.08)
 
     this.bridges = [this.computeBridgeSpec(0), this.computeBridgeSpec(260)]
@@ -66,7 +68,6 @@ export class RoadSystem {
   setQuality(quality: GraphicsQuality): void {
     const q = quality.toLowerCase()
     this.roadTex.anisotropicFilteringLevel = q === 'low' ? 1 : q === 'medium' ? 4 : 8
-    // Keep bridge railings visible on LOW/MEDIUM/HIGH for fair cover
     this.bridgeRailMesh.setEnabled(true)
   }
 
@@ -79,12 +80,12 @@ export class RoadSystem {
     const westBank = this.getHeightAt(cx - 28, z)
     const eastBank = this.getHeightAt(cx + 28, z)
     const centerBed = this.getHeightAt(cx, z)
-    const deckY = Math.max(westBank, eastBank, centerBed + 0.65, 0.8) + 2.3
+    const deckY = Math.max(westBank, eastBank, centerBed + 0.65, 1.0) + 2.3
     return { z, centerX: cx, deckY }
   }
 
   private sampleRoadHeight(x: number, z: number): number {
-    const baseY = Math.max(0.58, this.getHeightAt(x, z) + 0.16)
+    const baseY = Math.max(0.62, this.getHeightAt(x, z) + 0.24)
 
     for (let i = 0; i < this.bridges.length; i++) {
       const b = this.bridges[i]
@@ -93,10 +94,10 @@ export class RoadSystem {
       const dx = Math.abs(x - b.centerX)
       if (dz < 9 && dx < 40) {
         if (dx <= 24) {
-          return b.deckY + 0.05
+          return b.deckY + 0.06
         }
         const t = 1 - (dx - 24) / 16
-        return baseY * (1 - t) + (b.deckY + 0.05) * t
+        return baseY * (1 - t) + (b.deckY + 0.06) * t
       }
     }
 
@@ -325,20 +326,27 @@ export class RoadSystem {
       )
       deckParts.push(eastRamp)
 
+      // Grounded bridge pillars reaching deep into the carved riverbed (never float)
       const pillarOffsetsX = [-16, 0, 16]
       const pillarOffsetsZ = [-deckWidth * 0.4, deckWidth * 0.4]
       for (let px = 0; px < pillarOffsetsX.length; px++) {
         for (let pz = 0; pz < pillarOffsetsZ.length; pz++) {
           const ox = pillarOffsetsX[px] ?? 0
           const oz = pillarOffsetsZ[pz] ?? 0
+          const wx = b.centerX + ox
+          const wz = b.z + oz
+          const bedY = this.getHeightAt(wx, wz)
+          const bottomY = Math.min(bedY, -2.2) - 1.5
+          const topY = b.deckY - 0.35
+          const pillarH = Math.max(4.0, topY - bottomY)
+          const centerY = (topY + bottomY) * 0.5
+
           const pillar = MeshBuilder.CreateBox(
             `bridgePillar_${i}_${px}_${pz}`,
-            { width: 1.4, height: 7.5, depth: 1.4 },
+            { width: 1.5, height: pillarH, depth: 1.5 },
             scene,
           )
-          pillar.bakeTransformIntoVertices(
-            Matrix.Translation(b.centerX + ox, b.deckY - 4.0, b.z + oz),
-          )
+          pillar.bakeTransformIntoVertices(Matrix.Translation(wx, centerY, wz))
           deckParts.push(pillar)
         }
       }
@@ -377,11 +385,15 @@ export class RoadSystem {
 
     const mergedDeck = Mesh.MergeMeshes(deckParts, true, true) ?? (deckParts[0] as Mesh)
     mergedDeck.material = concreteMat
+    mergedDeck.isPickable = true
+    mergedDeck.checkCollisions = true
 
     const mergedRails = Mesh.MergeMeshes(railParts, true, true) ?? (railParts[0] as Mesh)
     mergedRails.material = railMat
+    mergedRails.isPickable = true
+    mergedRails.checkCollisions = true
 
     return { deck: mergedDeck, rails: mergedRails }
   }
-      }
-            
+    }
+         
