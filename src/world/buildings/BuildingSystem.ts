@@ -1,5 +1,6 @@
 import {
   Color3,
+  DynamicTexture,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -45,6 +46,7 @@ export class BuildingSystem {
   private readonly roofsMesh: Mesh
   private readonly woodMesh: Mesh
   private readonly ironFenceMesh: Mesh
+  private readonly ironChainMesh: Mesh
   private readonly containersMesh: Mesh
   private readonly runwayMesh: Mesh
 
@@ -89,12 +91,23 @@ export class BuildingSystem {
     woodMat.emissiveColor = new Color3(0.18, 0.14, 0.1)
     woodMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
-    // Dark gunmetal wrought-iron material for compound perimeter fences
+    // Railway / Free Fire style heavy steel fence posts & pipes
     const ironFenceMat = new StandardMaterial('ironFenceMat', scene)
-    ironFenceMat.diffuseColor = new Color3(0.18, 0.2, 0.23)
-    ironFenceMat.emissiveColor = new Color3(0.05, 0.055, 0.065)
+    ironFenceMat.diffuseColor = new Color3(0.24, 0.27, 0.3)
+    ironFenceMat.emissiveColor = new Color3(0.06, 0.065, 0.075)
     ironFenceMat.specularColor = new Color3(0.45, 0.48, 0.54)
     ironFenceMat.specularPower = 36
+
+    // See-through diamond chain-link wire mesh (enemy visible, player & bullets blocked)
+    const chainTex = this.createChainLinkTexture(scene)
+    const ironChainMat = new StandardMaterial('ironChainLinkMat', scene)
+    ironChainMat.diffuseTexture = chainTex
+    ironChainMat.useAlphaFromDiffuseTexture = true
+    ironChainMat.alphaCutOff = 0.35
+    ironChainMat.diffuseColor = new Color3(0.75, 0.78, 0.82)
+    ironChainMat.emissiveColor = new Color3(0.12, 0.13, 0.15)
+    ironChainMat.specularColor = new Color3(0.35, 0.38, 0.42)
+    ironChainMat.backFaceCulling = false
 
     const containerTex = new Texture('/assets/textures/container.jpg', scene)
     containerTex.uScale = 1
@@ -120,13 +133,14 @@ export class BuildingSystem {
     const roofParts: Mesh[] = []
     const woodParts: Mesh[] = []
     const ironFenceParts: Mesh[] = []
+    const ironChainParts: Mesh[] = []
     const containerParts: Mesh[] = []
     const runwayParts: Mesh[] = []
 
-    this.buildEastVillage(scene, wallParts, floorParts, roofParts, woodParts, ironFenceParts)
+    this.buildEastVillage(scene, wallParts, floorParts, roofParts, woodParts, ironFenceParts, ironChainParts)
     this.buildSouthSupplyPort(scene, wallParts, floorParts, roofParts, woodParts, containerParts)
     this.buildNorthWestAirfield(scene, wallParts, floorParts, roofParts, woodParts, runwayParts)
-    this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts, ironFenceParts)
+    this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts, ironFenceParts, ironChainParts)
 
     for (const wt of this.watchtowerSpots) {
       this.addWatchtowerStairs(scene, woodParts, wt)
@@ -134,23 +148,35 @@ export class BuildingSystem {
 
     this.wallsMesh = Mesh.MergeMeshes(wallParts, true, true) ?? (wallParts[0] as Mesh)
     this.wallsMesh.material = wallMat
+    this.wallsMesh.checkCollisions = true
 
     this.floorsMesh = Mesh.MergeMeshes(floorParts, true, true) ?? (floorParts[0] as Mesh)
     this.floorsMesh.material = floorMat
+    this.floorsMesh.checkCollisions = true
 
     this.roofsMesh = Mesh.MergeMeshes(roofParts, true, true) ?? (roofParts[0] as Mesh)
     this.roofsMesh.material = roofMat
 
     this.woodMesh = Mesh.MergeMeshes(woodParts, true, true) ?? (woodParts[0] as Mesh)
     this.woodMesh.material = woodMat
+    this.woodMesh.checkCollisions = true
 
     this.ironFenceMesh =
       Mesh.MergeMeshes(ironFenceParts, true, true) ?? (ironFenceParts[0] as Mesh)
     this.ironFenceMesh.material = ironFenceMat
+    this.ironFenceMesh.isPickable = true
+    this.ironFenceMesh.checkCollisions = true
+
+    this.ironChainMesh =
+      Mesh.MergeMeshes(ironChainParts, true, true) ?? (ironChainParts[0] as Mesh)
+    this.ironChainMesh.material = ironChainMat
+    this.ironChainMesh.isPickable = true
+    this.ironChainMesh.checkCollisions = true
 
     this.containersMesh =
       Mesh.MergeMeshes(containerParts, true, true) ?? (containerParts[0] as Mesh)
     this.containersMesh.material = containerMat
+    this.containersMesh.checkCollisions = true
 
     this.runwayMesh = Mesh.MergeMeshes(runwayParts, true, true) ?? (runwayParts[0] as Mesh)
     this.runwayMesh.material = runwayMat
@@ -205,40 +231,98 @@ export class BuildingSystem {
           p.rotY,
           { targetHeight: p.targetHeight, fixPbrMaterials: true },
         )
-        if (wrapper && p.file !== 'watchtower.glb') {
-          this.openGlbDoors(wrapper)
+        if (wrapper) {
+          this.prepareGlbBuilding(wrapper, p.file !== 'watchtower.glb')
         }
       }),
     )
   }
 
-  private openGlbDoors(wrapper: TransformNode): void {
+  /** Makes GLB walls double-sided & solid so walls never vanish from inside. */
+  private prepareGlbBuilding(wrapper: TransformNode, openDoors: boolean): void {
     const meshes = wrapper.getChildMeshes(false)
-    if (meshes.length <= 1) return
     for (const m of meshes) {
       const name = m.name.toLowerCase()
       const matName = m.material?.name?.toLowerCase() ?? ''
-      if (name.includes('door') || name.includes('gate') || matName.includes('door')) {
+      if (
+        openDoors &&
+        meshes.length > 1 &&
+        (name.includes('door') || name.includes('gate') || matName.includes('door'))
+      ) {
         m.isVisible = false
         m.isPickable = false
         m.checkCollisions = false
         m.setEnabled(false)
+        continue
+      }
+      m.isPickable = true
+      m.checkCollisions = true
+      if (m.material) {
+        m.material.backFaceCulling = false
       }
     }
   }
 
+  /** Procedural diamond chain-link wire mesh (railway / Free Fire jaali). */
+  private createChainLinkTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture('chainLinkWireTex', { width: 256, height: 256 }, scene, true)
+    const ctx = tex.getContext()
+    ctx.clearRect(0, 0, 256, 256)
+
+    const step = 32
+    // Dark steel shadow wire
+    ctx.strokeStyle = 'rgba(34, 38, 44, 0.98)'
+    ctx.lineWidth = 4.5
+    for (let i = -256; i <= 512; i += step) {
+      ctx.beginPath()
+      ctx.moveTo(i, 0)
+      ctx.lineTo(i + 256, 256)
+      ctx.stroke()
+
+      ctx.beginPath()
+      ctx.moveTo(i, 256)
+      ctx.lineTo(i + 256, 0)
+      ctx.stroke()
+    }
+
+    // Metallic silver highlight along wire strands
+    ctx.strokeStyle = 'rgba(170, 178, 188, 0.92)'
+    ctx.lineWidth = 1.6
+    for (let i = -256; i <= 512; i += step) {
+      ctx.beginPath()
+      ctx.moveTo(i - 1, 0)
+      ctx.lineTo(i + 255, 256)
+      ctx.stroke()
+
+      ctx.beginPath()
+      ctx.moveTo(i - 1, 256)
+      ctx.lineTo(i + 255, 0)
+      ctx.stroke()
+    }
+
+    tex.hasAlpha = true
+    tex.wrapU = Texture.WRAP_ADDRESSMODE
+    tex.wrapV = Texture.WRAP_ADDRESSMODE
+    tex.uScale = 4
+    tex.vScale = 3
+    tex.update()
+    return tex
+  }
+
   /**
-   * Builds a terrain-following iron fence (lohe ki baad) with vertical steel posts,
-   * 3 horizontal rails, and vertical iron bars so it never floats or stretches.
+   * Builds a Free Fire / Railway Station chain-link boundary fence:
+   * solid steel posts + bottom curb + top/mid rails + angled top arm +
+   * continuous solid-collider diamond wire mesh (enemy visible, player & bullets blocked).
    */
   private addIronFence(
     scene: Scene,
-    fenceParts: Mesh[],
+    frameParts: Mesh[],
+    chainParts: Mesh[],
     x1: number,
     z1: number,
     x2: number,
     z2: number,
-    height = 2.35,
+    height = 2.45,
   ): void {
     const dx = x2 - x1
     const dz = z2 - z1
@@ -251,16 +335,29 @@ export class BuildingSystem {
 
     const addPost = (px: number, pz: number): void => {
       const gy = this.getHeightAt(px, pz)
-      const bury = 0.65
+      const bury = 0.75
+      // Main vertical steel post
       this.addWorldBox(
         scene,
-        fenceParts,
+        frameParts,
         'ironPost',
         0.15,
         height + bury,
         0.15,
         new Vector3(px, gy + (height - bury) * 0.5, pz),
         rotY,
+      )
+      // Angled top security bracket (railway / military style)
+      this.addWorldBox(
+        scene,
+        frameParts,
+        'ironBracket',
+        0.09,
+        0.46,
+        0.09,
+        new Vector3(px, gy + height + 0.16, pz),
+        rotY,
+        0.55,
       )
     }
 
@@ -278,45 +375,57 @@ export class BuildingSystem {
 
       addPost(ax, az)
 
-      // Bottom, middle, and top horizontal iron rails
-      const railHeights = [0.35, height * 0.52, height - 0.12]
-      for (const ry of railHeights) {
-        this.addWorldBox(
-          scene,
-          fenceParts,
-          'ironRail',
-          segLen + 0.06,
-          0.09,
-          0.08,
-          new Vector3(mx, midY + ry, mz),
-          rotY,
-        )
-      }
+      // Bottom solid curb (stops ground gaps on slopes)
+      this.addWorldBox(
+        scene,
+        frameParts,
+        'ironCurb',
+        segLen + 0.08,
+        0.48,
+        0.2,
+        new Vector3(mx, midY + 0.04, mz),
+        rotY,
+      )
 
-      // 3 vertical iron bars (sariye) per bay
-      for (let b = 1; b <= 3; b++) {
-        const bt = b / 4
-        const px = ax + (bx - ax) * bt
-        const pz = az + (bz - az) * bt
-        const py = this.getHeightAt(px, pz)
-        const barH = height - 0.22
-        this.addWorldBox(
-          scene,
-          fenceParts,
-          'ironBar',
-          0.06,
-          barH,
-          0.06,
-          new Vector3(px, py + barH * 0.5 + 0.14, pz),
-          rotY,
-        )
-      }
+      // Mid & top horizontal steel pipes
+      this.addWorldBox(
+        scene,
+        frameParts,
+        'ironMidPipe',
+        segLen + 0.08,
+        0.07,
+        0.08,
+        new Vector3(mx, midY + height * 0.52, mz),
+        rotY,
+      )
+      this.addWorldBox(
+        scene,
+        frameParts,
+        'ironTopPipe',
+        segLen + 0.08,
+        0.1,
+        0.1,
+        new Vector3(mx, midY + height - 0.06, mz),
+        rotY,
+      )
+
+      // Continuous chain-link jaali panel (blocks movement & bullets, keeps enemy visible)
+      const panelH = height - 0.18
+      this.addWorldBox(
+        scene,
+        chainParts,
+        'ironChainPanel',
+        segLen + 0.06,
+        panelH,
+        0.08,
+        new Vector3(mx, midY + panelH * 0.5 + 0.12, mz),
+        rotY,
+      )
     }
 
     addPost(x2, z2)
-                                       }
-
-  private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
+  }
+    private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
     const gy = this.getHeightAt(wt.x, wt.z)
     const empty: Mesh[] = []
     const ctx: BuildContext = {
@@ -670,9 +779,9 @@ export class BuildingSystem {
       rotY,
       -slope,
     )
-      }
-
-  private addWalkInContainer(
+  }
+    
+    private addWalkInContainer(
     scene: Scene,
     containers: Mesh[],
     x: number,
@@ -721,6 +830,7 @@ export class BuildingSystem {
     roofs: Mesh[],
     wood: Mesh[],
     ironFences: Mesh[],
+    ironChains: Mesh[],
   ): void {
     const houses: Array<{ x: number; z: number; w: number; d: number; floors: number; rot: number }> =
       [
@@ -738,11 +848,11 @@ export class BuildingSystem {
       this.addEnterableHouse(scene, walls, floors, roofs, wood, h.x, h.z, h.w, h.d, h.floors, h.rot)
     }
 
-    // Terrain-following iron fence around East Village perimeter (with wide entry gaps)
-    this.addIronFence(scene, ironFences, 368, -46, 398, -46, 2.3)
-    this.addIronFence(scene, ironFences, 412, -46, 444, -46, 2.3)
-    this.addIronFence(scene, ironFences, 368, 52, 398, 52, 2.3)
-    this.addIronFence(scene, ironFences, 412, 52, 444, 52, 2.3)
+    // Free Fire / Railway chain-link boundary fences around East Village
+    this.addIronFence(scene, ironFences, ironChains, 368, -46, 398, -46, 2.4)
+    this.addIronFence(scene, ironFences, ironChains, 412, -46, 444, -46, 2.4)
+    this.addIronFence(scene, ironFences, ironChains, 368, 52, 398, 52, 2.4)
+    this.addIronFence(scene, ironFences, ironChains, 412, 52, 444, 52, 2.4)
 
     const gy = this.getHeightAt(405, 0)
     this.addWorldBox(scene, wood, 'villageCrate1', 1.4, 1.4, 1.4, new Vector3(392, gy + 0.7, -14), 0.3)
@@ -866,14 +976,15 @@ export class BuildingSystem {
     roofs: Mesh[],
     wood: Mesh[],
     ironFences: Mesh[],
+    ironChains: Mesh[],
   ): void {
     const gy = this.getHeightAt(0, 0)
 
-    // Iron military perimeter fences around Command HQ (instead of stretched plaster walls)
-    this.addIronFence(scene, ironFences, -38, -38, -9, -38, 2.5)
-    this.addIronFence(scene, ironFences, 9, -38, 38, -38, 2.5)
-    this.addIronFence(scene, ironFences, -38, 38, -9, 38, 2.5)
-    this.addIronFence(scene, ironFences, 9, 38, 38, 38, 2.5)
+    // Free Fire / Railway chain-link boundary fences around Command HQ
+    this.addIronFence(scene, ironFences, ironChains, -38, -38, -9, -38, 2.55)
+    this.addIronFence(scene, ironFences, ironChains, 9, -38, 38, -38, 2.55)
+    this.addIronFence(scene, ironFences, ironChains, -38, 38, -9, 38, 2.55)
+    this.addIronFence(scene, ironFences, ironChains, 9, 38, 38, 38, 2.55)
 
     this.addWorldBox(scene, roofs, 'hqNorthGateRoof', 14, 0.5, 4.5, new Vector3(0, gy + 4.8, -38))
     this.addWorldBox(scene, walls, 'hqNGateP1', 0.7, 5.2, 0.7, new Vector3(-6.4, gy + 2.2, -39.6))
@@ -891,3 +1002,4 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
     }
+      
