@@ -114,7 +114,6 @@ export class EnvironmentProps {
 
     await Promise.all(
       placements.map((p) => {
-        // Sample lowest nearby corner + sink base slightly so props NEVER float on slopes
         const h0 = this.getHeightAt(p.x, p.z)
         const h1 = this.getHeightAt(p.x + 1.5, p.z)
         const h2 = this.getHeightAt(p.x - 1.5, p.z)
@@ -137,7 +136,7 @@ export class EnvironmentProps {
         )
       }),
     )
-  }
+      }
 
   private createOrganicBoulder(scene: Scene, seed: number): Mesh {
     const rock = MeshBuilder.CreatePolyhedron(
@@ -179,7 +178,7 @@ export class EnvironmentProps {
       return (s % 10000) / 10000
     }
 
-    // 260 large tactical cover boulders spread across ALL open grounds + hills
+    // 260 cover boulders across open grounds (every 8th = giant Squad Cover Rock)
     let placed = 0
     let attempts = 0
     while (placed < 260 && attempts < 2600) {
@@ -187,7 +186,6 @@ export class EnvironmentProps {
       const x = (rand() - 0.5) * 1060
       const z = (rand() - 0.5) * 1060
 
-      // Keep HQ, Airfield, Village, Port, Roads, and River clear
       if (Math.hypot(x, z) < 52) continue
       if (Math.hypot(x + 265, z + 305) < 82) continue
       if (x > 348 && x < 465 && Math.abs(z) < 82) continue
@@ -204,19 +202,28 @@ export class EnvironmentProps {
       const tmpl = templates[tmplIdx]
       if (!tmpl) continue
 
-      // Big player-sized cover boulders (2m - 4.8m tall)
-      const baseScale = y > 16 ? 2.4 + rand() * 2.8 : 1.75 + rand() * 2.4
-      const sx = baseScale * (0.95 + rand() * 0.5)
-      const sy = baseScale * (0.72 + rand() * 0.42)
-      const sz = baseScale * (0.95 + rand() * 0.5)
+      const isSquadRock = placed % 8 === 0
+      let sx: number
+      let sy: number
+      let sz: number
+      if (isSquadRock) {
+        sx = 5.4 + rand() * 2.6
+        sy = 3.2 + rand() * 1.6
+        sz = 3.8 + rand() * 2.2
+      } else {
+        const baseScale = y > 16 ? 2.2 + rand() * 2.4 : 1.55 + rand() * 2.0
+        sx = baseScale * (0.95 + rand() * 0.45)
+        sy = baseScale * (0.7 + rand() * 0.38)
+        sz = baseScale * (0.95 + rand() * 0.45)
+      }
 
-      // Sink base firmly into ground so boulders never float on slopes
+      const sinkY = isSquadRock ? 0.65 : 0.35
       const clone = tmpl.clone(`islandRock_${placed}`)
       clone.bakeTransformIntoVertices(
         Matrix.Compose(
           new Vector3(sx, sy, sz),
-          Quaternion.FromEulerAngles(rand() * 0.3, rand() * Math.PI * 2, rand() * 0.3),
-          new Vector3(x, y + sy * 0.12 - 0.35, z),
+          Quaternion.FromEulerAngles(rand() * 0.25, rand() * Math.PI * 2, rand() * 0.25),
+          new Vector3(x, y + sy * 0.12 - sinkY, z),
         ),
       )
       rockParts.push(clone)
@@ -325,5 +332,4 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-       }
-      
+                                         }
