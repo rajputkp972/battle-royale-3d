@@ -1,6 +1,7 @@
 import {
   Color3,
   DynamicTexture,
+  Material,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -31,14 +32,17 @@ interface PreparedGlbPart {
 }
 
 /**
- * 100% GLB Forest with 4-Quadrant Frustum Culling (170 total trees):
- * - 30 detailed heavy GLB trees (tree_1.glb + tree_3.glb) at landmarks & groves
- * - 140 lightweight green pine GLB trees (tree_2.glb) concentrated across playable open grounds
+ * 100% GLB Forest with:
+ * - Strict MATERIAL_ALPHATEST depth sorting (back trees NEVER render over front trees)
+ * - Bright sunlit natural foliage colors
+ * - Even jittered-grid coverage across open fields (not too dense, zero empty deserts)
+ * - Single merged invisible trunk collider mesh (player CANNOT walk through trees)
  */
 export class TreeSystem {
   private readonly scene: Scene
   private readonly getHeightAt: (x: number, z: number) => number
   private readonly shadowDiscMesh: Mesh
+  private readonly trunkColliderMesh: Mesh | null
   private readonly shadowTotal: number
   private readonly pineTotal: number
   private readonly heavyTotal: number
@@ -80,6 +84,10 @@ export class TreeSystem {
       )
     }
 
+    // Build single merged solid trunk collider for all trees (0 draw calls, blocks player)
+    const allTrees = [...forest.pineSpots, ...forest.leafySpots, ...forest.twistedSpots]
+    this.trunkColliderMesh = this.buildTrunkColliders(scene, allTrees)
+
     void this.populateGlbForest(
       forest.pineSpots,
       forest.leafySpots,
@@ -91,6 +99,9 @@ export class TreeSystem {
     this.currentQuality = quality
     const q = quality.toLowerCase()
     this.shadowDiscMesh.thinInstanceCount = q === 'low' ? 0 : this.shadowTotal
+    if (this.trunkColliderMesh) {
+      this.trunkColliderMesh.setEnabled(true)
+    }
   }
 
   getTreeCounts(): {
@@ -105,6 +116,32 @@ export class TreeSystem {
       total: this.pineTotal + this.heavyTotal,
       activeShadows: this.shadowDiscMesh.thinInstanceCount,
     }
+  }
+
+  private buildTrunkColliders(scene: Scene, spots: TreePlacement[]): Mesh | null {
+    if (spots.length === 0) return null
+    const parts: Mesh[] = []
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i]
+      if (!s) continue
+      const radius = Math.max(0.45, Math.min(0.85, s.height * 0.055))
+      const cyl = MeshBuilder.CreateCylinder(
+        `trunkCol_${i}`,
+        { diameter: radius * 2, height: 4.5, tessellation: 6 },
+        scene,
+      )
+      cyl.bakeTransformIntoVertices(Matrix.Translation(s.x, s.y + 1.8, s.z))
+      parts.push(cyl)
+    }
+    const merged = Mesh.MergeMeshes(parts, true, true)
+    if (merged) {
+      merged.name = 'treeTrunkColliders'
+      merged.isVisible = false
+      merged.isPickable = true
+      merged.checkCollisions = true
+      merged.freezeWorldMatrix()
+    }
+    return merged
   }
 
   private async populateGlbForest(
@@ -200,28 +237,37 @@ export class TreeSystem {
               pbr.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST ||
               pbr.albedoTexture.hasAlpha
             if (hasAlpha) {
+              // Strict ALPHATEST keeps depth-write ON so back trees NEVER show through front trees
               std.diffuseTexture.hasAlpha = true
               std.useAlphaFromDiffuseTexture = true
-              std.alphaCutOff = 0.5
+              std.transparencyMode = Material.MATERIAL_ALPHATEST
+              std.alphaCutOff = 0.45
               std.backFaceCulling = false
             } else {
+              std.transparencyMode = Material.MATERIAL_OPAQUE
               std.backFaceCulling = true
             }
           } else {
+            std.transparencyMode = Material.MATERIAL_OPAQUE
             std.backFaceCulling = true
           }
 
+          // Brighter, lively sunlit tree tones (fixes dark/blackish foliage)
           const baseCol = pbr.albedoColor ? pbr.albedoColor.clone() : Color3.White()
           if (brightenPine) {
             std.diffuseColor = new Color3(
-              Math.min(1, baseCol.r * 1.15),
-              Math.min(1, baseCol.g * 1.4),
-              Math.min(1, baseCol.b * 1.12),
+              Math.min(1, baseCol.r * 1.45),
+              Math.min(1, baseCol.g * 1.85),
+              Math.min(1, baseCol.b * 1.35),
             )
-            std.emissiveColor = new Color3(0.08, 0.18, 0.08)
+            std.emissiveColor = new Color3(0.14, 0.28, 0.12)
           } else {
-            std.diffuseColor = baseCol
-            std.emissiveColor = new Color3(0.07, 0.09, 0.07)
+            std.diffuseColor = new Color3(
+              Math.min(1, baseCol.r * 1.3),
+              Math.min(1, baseCol.g * 1.35),
+              Math.min(1, baseCol.b * 1.2),
+            )
+            std.emissiveColor = new Color3(0.16, 0.2, 0.13)
           }
           std.specularColor = Color3.Black()
           std.freeze()
@@ -302,7 +348,7 @@ export class TreeSystem {
     }
 
     return parts
-              }
+      }
 
   private getRiverCenterX(z: number): number {
     return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
@@ -315,7 +361,7 @@ export class TreeSystem {
     shadowMatrices: number[]
     shadowCount: number
   } {
-    const rand = this.createRng(20261205)
+    const rand = this.createRng(20261207)
 
     const noTreeZones: Array<{ x: number; z: number; r: number }> = [
       { x: 0, z: 0, r: 54 },
@@ -327,23 +373,6 @@ export class TreeSystem {
       { x: 405, z: 0, r: 78 },
       { x: 0, z: 380, r: 68 },
       { x: -265, z: -302, r: 82 },
-    ]
-
-    const groves: Array<{ x: number; z: number; radius: number }> = [
-      { x: -120, z: -110, radius: 100 },
-      { x: 135, z: -95, radius: 110 },
-      { x: -140, z: 130, radius: 105 },
-      { x: 145, z: 140, radius: 115 },
-      { x: -290, z: -40, radius: 125 },
-      { x: 430, z: 30, radius: 115 },
-      { x: 20, z: -270, radius: 115 },
-      { x: -30, z: 285, radius: 115 },
-      { x: -340, z: -290, radius: 130 },
-      { x: 435, z: -260, radius: 120 },
-      { x: -330, z: 320, radius: 125 },
-      { x: 430, z: 310, radius: 120 },
-      { x: 0, z: -95, radius: 55 },
-      { x: 95, z: 18, radius: 55 },
     ]
 
     const placed: Array<{ x: number; z: number }> = []
@@ -366,76 +395,24 @@ export class TreeSystem {
       for (let k = 0; k < 16; k++) shadowMatrices.push(sm[k] ?? 0)
     }
 
-    // 1. Hand-picked landmark trees (kept strictly clear of the river & concrete banks)
-    const landmarkHeavy: Array<{ type: 'leafy' | 'twisted'; x: number; z: number; h: number; rot: number }> = [
-      { type: 'leafy', x: -70, z: -14, h: 10.8, rot: 0.6 },
-      { type: 'leafy', x: 78, z: -10, h: 11.2, rot: 2.1 },
-      { type: 'twisted', x: 38, z: -62, h: 10.6, rot: 1.1 },
-      { type: 'twisted', x: -38, z: 62, h: 11.0, rot: 2.4 },
-      { type: 'leafy', x: 232, z: -42, h: 11.0, rot: 0.5 },
-      { type: 'leafy', x: 356, z: 32, h: 11.2, rot: 1.4 },
-      { type: 'twisted', x: 234, z: 44, h: 10.8, rot: 2.7 },
-      { type: 'leafy', x: 476, z: 22, h: 11.0, rot: 0.4 },
-      { type: 'twisted', x: 454, z: 72, h: 11.2, rot: 2.1 },
-      { type: 'leafy', x: -64, z: 316, h: 11.0, rot: 0.9 },
-      { type: 'twisted', x: 68, z: 318, h: 10.6, rot: 2.5 },
-      { type: 'leafy', x: 28, z: -175, h: 11.2, rot: 1.6 },
-      { type: 'leafy', x: -28, z: 165, h: 10.8, rot: 2.3 },
-      { type: 'twisted', x: -195, z: -348, h: 11.4, rot: 1.9 },
-    ]
-
-    for (const s of landmarkHeavy) {
-      if (Math.abs(s.x - this.getRiverCenterX(s.z)) < 36) continue
-      const y = this.getHeightAt(s.x, s.z)
-      if (y < 1.5) continue
-      const item: TreePlacement = {
-        x: s.x,
-        y,
-        z: s.z,
-        height: s.h,
-        widthMul: 1.0,
-        rotY: s.rot,
-        tiltX: 0,
-        tiltZ: 0,
-      }
-      if (s.type === 'leafy') leafySpots.push(item)
-      else twistedSpots.push(item)
-      placed.push({ x: s.x, z: s.z })
-      addShadow(s.x, y, s.z, s.h, s.rot)
-    }
-
-    const pickSpot = (minDistSq: number): { x: number; y: number; z: number } | null => {
-      let x: number
-      let z: number
-      // Spread 52% of trees across playable open grounds (820x820) for dense cover
-      if (rand() < 0.48) {
-        const g = groves[Math.floor(rand() * groves.length)]
-        if (!g) return null
-        const angle = rand() * Math.PI * 2
-        const dist = Math.sqrt(rand()) * g.radius
-        x = g.x + Math.cos(angle) * dist
-        z = g.z + Math.sin(angle) * dist
-      } else {
-        x = (rand() - 0.5) * 820
-        z = (rand() - 0.5) * 820
-      }
-
+    const isValidTreeSpot = (x: number, z: number, minDistSq: number): number | null => {
+      if (Math.hypot(x, z) > 490) return null
       for (const zone of noTreeZones) {
         if (Math.hypot(x - zone.x, z - zone.z) < zone.r) return null
       }
       if (Math.abs(x - this.getRiverCenterX(z)) < 36) return null
-      if (Math.abs(z) < 12 && x > -440 && x < 465) return null
-      if (Math.abs(x) < 12 && z > -430 && z < 435) return null
-      if (Math.abs(z - 260) < 11 && x > -350 && x < 455) return null
+      if (Math.abs(z) < 13 && x > -440 && x < 465) return null
+      if (Math.abs(x) < 13 && z > -430 && z < 435) return null
+      if (Math.abs(z - 260) < 12 && x > -350 && x < 455) return null
 
       const y = this.getHeightAt(x, z)
-      if (y < 2.2 || y > 44) return null
+      if (y < 1.8 || y > 44) return null
 
       const hR = this.getHeightAt(x + 2.5, z)
       const hL = this.getHeightAt(x - 2.5, z)
       const hF = this.getHeightAt(x, z + 2.5)
       const hB = this.getHeightAt(x, z - 2.5)
-      if (Math.abs(hR - hL) > 2.3 || Math.abs(hF - hB) > 2.3) return null
+      if (Math.abs(hR - hL) > 2.4 || Math.abs(hF - hB) > 2.4) return null
 
       for (let i = placed.length - 1; i >= 0; i--) {
         const prev = placed[i]
@@ -444,53 +421,65 @@ export class TreeSystem {
         const dz = prev.z - z
         if (dx * dx + dz * dz < minDistSq) return null
       }
-      return { x, y, z }
+      return y
     }
 
-    // 2. Fill remaining heavy GLB trees up to 30 total
-    let attempts = 0
-    while (leafySpots.length + twistedSpots.length < 30 && attempts < 4000) {
-      attempts++
-      const pt = pickSpot(100)
-      if (!pt) continue
-      const rotY = rand() * Math.PI * 2
-      const height = 9.8 + rand() * 3.2
-      const item: TreePlacement = {
-        x: pt.x,
-        y: pt.y,
-        z: pt.z,
-        height,
-        widthMul: 0.94 + rand() * 0.18,
-        rotY,
-        tiltX: (rand() - 0.5) * 0.04,
-        tiltZ: (rand() - 0.5) * 0.04,
+    // Evenly spread jittered grid (68m cells) across the ENTIRE island so no open field is ever empty
+    // and trees stay nicely spaced (never overcrowded)
+    const cellSize = 68
+    for (let gx = -440; gx <= 440; gx += cellSize) {
+      for (let gz = -440; gz <= 440; gz += cellSize) {
+        const x = gx + (rand() - 0.5) * (cellSize * 0.72)
+        const z = gz + (rand() - 0.5) * (cellSize * 0.72)
+        const y = isValidTreeSpot(x, z, 225)
+        if (y === null) continue
+
+        const rotY = rand() * Math.PI * 2
+        const pick = rand()
+        if (pick < 0.14 && leafySpots.length < 20) {
+          const height = 10.2 + rand() * 2.6
+          leafySpots.push({
+            x,
+            y,
+            z,
+            height,
+            widthMul: 0.96 + rand() * 0.16,
+            rotY,
+            tiltX: (rand() - 0.5) * 0.03,
+            tiltZ: (rand() - 0.5) * 0.03,
+          })
+          placed.push({ x, z })
+          addShadow(x, y, z, height, rotY)
+        } else if (pick < 0.22 && twistedSpots.length < 10) {
+          const height = 10.0 + rand() * 2.4
+          twistedSpots.push({
+            x,
+            y,
+            z,
+            height,
+            widthMul: 0.96 + rand() * 0.16,
+            rotY,
+            tiltX: (rand() - 0.5) * 0.03,
+            tiltZ: (rand() - 0.5) * 0.03,
+          })
+          placed.push({ x, z })
+          addShadow(x, y, z, height, rotY)
+        } else if (pineSpots.length < 135) {
+          const height = 11.0 + rand() * 4.5
+          pineSpots.push({
+            x,
+            y,
+            z,
+            height,
+            widthMul: 0.92 + rand() * 0.22,
+            rotY,
+            tiltX: (rand() - 0.5) * 0.04,
+            tiltZ: (rand() - 0.5) * 0.04,
+          })
+          placed.push({ x, z })
+          addShadow(x, y, z, height, rotY)
+        }
       }
-      if (rand() < 0.65) leafySpots.push(item)
-      else twistedSpots.push(item)
-      placed.push({ x: pt.x, z: pt.z })
-      addShadow(pt.x, pt.y, pt.z, height, rotY)
-    }
-
-    // 3. Place 140 lightweight green pine GLB trees (tree_2.glb) for 30+ FPS
-    attempts = 0
-    while (pineSpots.length < 140 && attempts < 14000) {
-      attempts++
-      const pt = pickSpot(56)
-      if (!pt) continue
-      const rotY = rand() * Math.PI * 2
-      const height = 11.0 + rand() * 5.2
-      pineSpots.push({
-        x: pt.x,
-        y: pt.y,
-        z: pt.z,
-        height,
-        widthMul: 0.92 + rand() * 0.24,
-        rotY,
-        tiltX: (rand() - 0.5) * 0.05,
-        tiltZ: (rand() - 0.5) * 0.05,
-      })
-      placed.push({ x: pt.x, z: pt.z })
-      addShadow(pt.x, pt.y, pt.z, height, rotY)
     }
 
     return {
@@ -523,5 +512,5 @@ export class TreeSystem {
       return s / 4294967296
     }
   }
-      }
-          
+                        }
+                                  
