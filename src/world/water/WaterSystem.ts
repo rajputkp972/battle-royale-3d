@@ -42,8 +42,8 @@ export class WaterSystem {
     this.riverMat.emissiveColor = new Color3(0.05, 0.14, 0.18)
     this.riverMat.specularColor = new Color3(0.45, 0.55, 0.6)
     this.riverMat.specularPower = 64
-    this.riverMat.alpha = 0.9
-    this.riverMat.backFaceCulling = false
+    this.riverMat.alpha = 0.86
+    this.riverMat.backFaceCulling = true
 
     this.bankMat = new StandardMaterial('concreteRiverBankMat', scene)
     this.bankMat.diffuseTexture = this.bankTex
@@ -58,8 +58,8 @@ export class WaterSystem {
     this.oceanMat.emissiveColor = new Color3(0.04, 0.12, 0.18)
     this.oceanMat.specularColor = new Color3(0.5, 0.6, 0.68)
     this.oceanMat.specularPower = 72
-    this.oceanMat.alpha = 0.94
-    this.oceanMat.backFaceCulling = false
+    this.oceanMat.alpha = 0.92
+    this.oceanMat.backFaceCulling = true
 
     this.riverMesh = this.buildRiverSurface(scene)
     this.riverMesh.material = this.riverMat
@@ -73,7 +73,6 @@ export class WaterSystem {
     this.oceanMesh.material = this.oceanMat
     this.oceanMesh.isPickable = false
 
-    // Smooth flowing river current + gentle ocean drift
     scene.onBeforeRenderObservable.add(() => {
       const dt = Math.min(scene.getEngine().getDeltaTime() / 1000, 0.05)
       this.waterTex.vOffset -= dt * 0.18
@@ -105,7 +104,6 @@ export class WaterSystem {
     this.oceanTex.dispose()
   }
 
-  /** Builds a level water ribbon tucked cleanly inside the concrete embankments. */
   private buildRiverSurface(scene: Scene): Mesh {
     const zMin = -485
     const zMax = 485
@@ -133,8 +131,8 @@ export class WaterSystem {
       if (i < segments) {
         const row0 = i * 2
         const row1 = (i + 1) * 2
-        indices.push(row0, row1, row0 + 1)
-        indices.push(row0 + 1, row1, row1 + 1)
+        indices.push(row0, row0 + 1, row1)
+        indices.push(row0 + 1, row1 + 1, row1)
       }
     }
 
@@ -149,10 +147,6 @@ export class WaterSystem {
     return mesh
   }
 
-  /**
-   * Builds pakke sloped concrete/plaster riverbanks on both sides of the river.
-   * Each side has: outer buried skirt -> flat top walkway -> smooth ramp into water.
-   */
   private buildConcreteEmbankments(scene: Scene): Mesh {
     const zMin = -485
     const zMax = 485
@@ -178,7 +172,6 @@ export class WaterSystem {
         const gWalk = this.getHeightAt(xWalkOut, z)
         const gSkirt = this.getHeightAt(xSkirt, z)
 
-        // Keep top concrete ledge cleanly above water and hugging natural ground
         const topY = Math.max(
           RIVER_WATER_Y + 0.95,
           Math.min(RIVER_WATER_Y + 2.6, gWalk + 0.22),
@@ -188,7 +181,6 @@ export class WaterSystem {
 
         const v = (z - zMin) / 8
 
-        // 4 profile points per cross-section
         positions.push(xSkirt, skirtY, z)
         positions.push(xWalkOut, topY, z)
         positions.push(xLip, topY, z)
@@ -234,7 +226,6 @@ export class WaterSystem {
     return mesh
   }
 
-  /** Builds a surrounding ocean ring starting near the coast. */
   private buildOceanRing(scene: Scene): Mesh {
     const innerR = 480
     const outerR = 1650
@@ -266,8 +257,8 @@ export class WaterSystem {
       if (i < radialSegs) {
         const row0 = i * 2
         const row1 = (i + 1) * 2
-        indices.push(row0, row0 + 1, row1)
-        indices.push(row0 + 1, row1 + 1, row1)
+        indices.push(row0, row1, row0 + 1)
+        indices.push(row0 + 1, row1, row1 + 1)
       }
     }
 
@@ -282,16 +273,13 @@ export class WaterSystem {
     return mesh
   }
 
-  /** Procedural rough cement-plaster (ret + cement + bajri) texture. */
   private createConcretePlasterTexture(scene: Scene): DynamicTexture {
     const tex = new DynamicTexture('concretePlasterTex', { width: 256, height: 256 }, scene, true)
     const ctx = tex.getContext()
 
-    // Base cement-plaster grey
     ctx.fillStyle = '#9a9790'
     ctx.fillRect(0, 0, 256, 256)
 
-    // Fine sand, cement, and bajri aggregate grain
     let seed = 88421
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) >>> 0
@@ -309,7 +297,6 @@ export class WaterSystem {
       ctx.fillRect(x, y, sz, sz)
     }
 
-    // Concrete slab expansion joints so embankment looks built in real sections
     ctx.strokeStyle = 'rgba(58, 56, 52, 0.45)'
     ctx.lineWidth = 2
     for (let y = 0; y < 256; y += 64) {
@@ -319,7 +306,6 @@ export class WaterSystem {
       ctx.stroke()
     }
 
-    // Slight darker water-damp shading along the lower edge
     const grad = ctx.createLinearGradient(0, 0, 256, 0)
     grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)')
     grad.addColorStop(0.6, 'rgba(0, 0, 0, 0.04)')
@@ -333,7 +319,6 @@ export class WaterSystem {
     return tex
   }
 
-  /** Procedural teal-blue ripple texture using standard canvas methods. */
   private createWaterTexture(
     scene: Scene,
     name: string,
@@ -367,4 +352,5 @@ export class WaterSystem {
     tex.update()
     return tex
   }
-}
+          }
+      
