@@ -31,9 +31,9 @@ interface PreparedGlbPart {
 }
 
 /**
- * 100% GLB Forest with 4-Quadrant Frustum Culling (240 total trees):
+ * 100% GLB Forest with 4-Quadrant Frustum Culling (170 total trees):
  * - 30 detailed heavy GLB trees (tree_1.glb + tree_3.glb) at landmarks & groves
- * - 210 lightweight green pine GLB trees (tree_2.glb) spread across open grounds for cover
+ * - 140 lightweight green pine GLB trees (tree_2.glb) concentrated across playable open grounds
  */
 export class TreeSystem {
   private readonly scene: Scene
@@ -407,7 +407,7 @@ export class TreeSystem {
     const pickSpot = (minDistSq: number): { x: number; y: number; z: number } | null => {
       let x: number
       let z: number
-      // Spread 52% of trees across open grounds for player cover, 48% in groves
+      // Spread 52% of trees across playable open grounds (820x820) for dense cover
       if (rand() < 0.48) {
         const g = groves[Math.floor(rand() * groves.length)]
         if (!g) return null
@@ -416,14 +416,13 @@ export class TreeSystem {
         x = g.x + Math.cos(angle) * dist
         z = g.z + Math.sin(angle) * dist
       } else {
-        x = (rand() - 0.5) * 1080
-        z = (rand() - 0.5) * 1080
+        x = (rand() - 0.5) * 820
+        z = (rand() - 0.5) * 820
       }
 
       for (const zone of noTreeZones) {
         if (Math.hypot(x - zone.x, z - zone.z) < zone.r) return null
       }
-      // Keep 36m clearance from river centerline so NO tree ever spawns in water or on banks
       if (Math.abs(x - this.getRiverCenterX(z)) < 36) return null
       if (Math.abs(z) < 12 && x > -440 && x < 465) return null
       if (Math.abs(x) < 12 && z > -430 && z < 435) return null
@@ -472,9 +471,9 @@ export class TreeSystem {
       addShadow(pt.x, pt.y, pt.z, height, rotY)
     }
 
-    // 3. Place 210 lightweight green pine GLB trees (tree_2.glb) across open fields
+    // 3. Place 140 lightweight green pine GLB trees (tree_2.glb) for 30+ FPS
     attempts = 0
-    while (pineSpots.length < 210 && attempts < 14000) {
+    while (pineSpots.length < 140 && attempts < 14000) {
       attempts++
       const pt = pickSpot(56)
       if (!pt) continue
@@ -524,5 +523,5 @@ export class TreeSystem {
       return s / 4294967296
     }
   }
-       }
-      
+      }
+          
