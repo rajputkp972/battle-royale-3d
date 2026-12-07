@@ -215,7 +215,7 @@ export class BuildingSystem {
         m.setEnabled(false)
       }
     }
-  }
+       }
 
   private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
     const gy = this.getHeightAt(wt.x, wt.z)
@@ -289,7 +289,7 @@ export class BuildingSystem {
     this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd - 0.05, sx1 + 0.25, platformY, zEnd + 0.25)
     const midZ = (zStart + zEnd) * 0.5
     this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, midZ - 0.15, sx1 + 0.25, platformY * 0.5, midZ + 0.15)
-        }
+  }
 
   private addWorldBox(
     scene: Scene,
@@ -480,24 +480,34 @@ export class BuildingSystem {
 
       const stairX1 = 0.75
       const stairX2 = 2.45
-      const stairZ1 = -hd * 0.48
-      const stairZ2 = hd * 0.48
+      const stairZ1 = -hd * 0.44
+      const stairZ2 = hd * 0.44
 
-      const steps = 14
+      // Solid overlapping steps reaching cleanly up to 2nd-floor landing
+      const steps = 16
       for (let i = 0; i < steps; i++) {
         const t0 = i / steps
         const t1 = (i + 1) / steps
-        const sz1 = stairZ1 + (stairZ2 - stairZ1) * t0
-        const sz2 = stairZ1 + (stairZ2 - stairZ1) * t1 + 0.05
+        const sz1 = stairZ1 + (stairZ2 - stairZ1) * t0 - 0.03
+        const sz2 = stairZ1 + (stairZ2 - stairZ1) * t1 + 0.08
         const sy2 = 0.2 + (f2FloorY - 0.2) * t1
-        this.addLocalBox(ctx, wood, stairX1, sy2 - 0.26, sz1, stairX2, sy2, sz2)
+        const sy1 = Math.max(0.2, sy2 - 0.34)
+        this.addLocalBox(ctx, wood, stairX1 - 0.06, sy1, sz1, stairX2 + 0.06, sy2, sz2)
       }
-      this.addLocalBox(ctx, wood, stairX1 - 0.1, 0.2, stairZ1, stairX1, 1.1, stairZ1 + 0.25)
-      this.addLocalBox(ctx, wood, stairX2, 0.2, stairZ1, stairX2 + 0.1, 1.1, stairZ1 + 0.25)
+      // Entry posts at bottom of stairs
+      this.addLocalBox(ctx, wood, stairX1 - 0.14, 0.2, stairZ1, stairX1 - 0.02, 1.1, stairZ1 + 0.22)
+      this.addLocalBox(ctx, wood, stairX2 + 0.02, 0.2, stairZ1, stairX2 + 0.14, 1.1, stairZ1 + 0.22)
 
-      this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.05, f2FloorY, hd)
-      this.addLocalBox(ctx, floors, stairX2 + 0.05, f1Top, -hd, hw, f2FloorY, hd)
-      this.addLocalBox(ctx, floors, stairX1 - 0.05, f1Top, -hd, stairX2 + 0.05, f2FloorY, stairZ1 - 0.08)
+      // Complete 2nd-floor slab around stairwell INCLUDING the top landing (stairZ2 -> hd)
+      this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.04, f2FloorY, hd)
+      this.addLocalBox(ctx, floors, stairX2 + 0.04, f1Top, -hd, hw, f2FloorY, hd)
+      this.addLocalBox(ctx, floors, stairX1 - 0.04, f1Top, -hd, stairX2 + 0.04, f2FloorY, stairZ1 - 0.06)
+      this.addLocalBox(ctx, floors, stairX1 - 0.04, f1Top, stairZ2 - 0.06, stairX2 + 0.04, f2FloorY, hd)
+
+      // Safety guard rails on 2nd floor along the open sides of the stairwell
+      this.addLocalBox(ctx, wood, stairX1 - 0.14, f2FloorY, stairZ1 - 0.06, stairX1 - 0.02, f2FloorY + 0.9, stairZ2)
+      this.addLocalBox(ctx, wood, stairX2 + 0.02, f2FloorY, stairZ1 - 0.06, stairX2 + 0.14, f2FloorY + 0.9, stairZ2)
+      this.addLocalBox(ctx, wood, stairX1 - 0.14, f2FloorY, stairZ1 - 0.14, stairX2 + 0.14, f2FloorY + 0.9, stairZ1 - 0.02)
 
       const balcZ = -hd - 1.4
       this.addLocalBox(ctx, floors, -hw * 0.78, f1Top, balcZ, hw * 0.78, f2FloorY, -hd)
@@ -565,7 +575,7 @@ export class BuildingSystem {
       rotY,
       -slope,
     )
-      }
+        }
 
   private addWalkInContainer(
     scene: Scene,
@@ -777,4 +787,5 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-                     }
+                                                                              }
+      
