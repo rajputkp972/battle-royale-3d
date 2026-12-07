@@ -23,9 +23,6 @@ export function getRiverCenterX(z: number): number {
   return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
 }
 
-/**
- * Procedural, deterministic terrain for the Battle Royale island.
- */
 export class TerrainSystem {
   readonly scene: Scene
   private readonly mesh: Mesh
@@ -35,17 +32,14 @@ export class TerrainSystem {
     this.mesh = this.createTerrainMesh()
   }
 
-  /** World-space height of the terrain at the given XZ coordinates. */
   getHeightAt(x: number, z: number): number {
     return terrainHeight(x, z)
   }
 
-  /** The terrain mesh (for culling, picking, etc.). */
   getMesh(): Mesh {
     return this.mesh
   }
 
-  /** Releases GPU resources held by the terrain. */
   dispose(): void {
     this.mesh.dispose()
   }
@@ -101,12 +95,13 @@ export class TerrainSystem {
     const vertexCount = positions.length / 3
     const colors = new Float32Array(vertexCount * 4)
 
-    const sand = new Color3(0.76, 0.7, 0.55)
-    const grass = new Color3(0.32, 0.38, 0.22)
-    const riverMud = new Color3(0.24, 0.23, 0.18)
-    const slope = new Color3(0.4, 0.34, 0.27)
-    const rock = new Color3(0.38, 0.35, 0.33)
-    const slate = new Color3(0.3, 0.3, 0.34)
+    // Warm natural earthy soil palette (no green tint)
+    const coastSand = new Color3(0.86, 0.78, 0.6)
+    const warmSoil = new Color3(0.84, 0.68, 0.5)
+    const dryClay = new Color3(0.72, 0.56, 0.4)
+    const riverMud = new Color3(0.46, 0.38, 0.29)
+    const rock = new Color3(0.52, 0.47, 0.42)
+    const slate = new Color3(0.4, 0.39, 0.4)
 
     for (let i = 0; i < vertexCount; i++) {
       const x = positions[i * 3]
@@ -122,21 +117,21 @@ export class TerrainSystem {
       const grad = (Math.abs(hR - hL) + Math.abs(hU - hD)) / (2 * s)
       const slopeFactor = Math.min(grad / 0.55, 1)
 
-      // Sand only along outer ocean coast (dist > 485m), NOT along the inland river
+      // Subtle natural soil tone variation so ground looks rich, not flat
+      const patch = valueNoise(x * 0.015, z * 0.015)
+      const inlandSoil = blend(dryClay, warmSoil, patch)
+
       let base: Color3
       if (dist > 485) {
         const coastBlend = clamp01(inverseLerp(-3.5, 1.4, y))
-        base = blend(sand, grass, coastBlend)
+        base = blend(coastSand, inlandSoil, coastBlend)
       } else {
-        // Natural dark wet soil inside the deep river channel, green grass on riverbanks
         const wetBank = clamp01(inverseLerp(-1.2, 0.55, y))
-        base = blend(riverMud, grass, wetBank)
+        base = blend(riverMud, inlandSoil, wetBank)
       }
 
-      let final = blend(base, slope, slopeFactor * 0.7)
-
+      let final = blend(base, rock, slopeFactor * 0.65)
       const highAlt = clamp01(inverseLerp(22, 40, y))
-      final = blend(final, rock, slopeFactor * 0.65)
       final = blend(final, slate, highAlt)
 
       colors[i * 4] = final.r
@@ -209,23 +204,15 @@ function blend(a: Color3, b: Color3, t: number): Color3 {
   )
 }
 
-/**
- * Height of the terrain at world coordinates (x, z), in meters.
- */
 export function terrainHeight(x: number, z: number): number {
   const dist = Math.sqrt(x * x + z * z)
 
-  // --- Base rolling inland hills via multi-octave noise ----------
   const nx = x * 0.0035
   const nz = z * 0.0035
   let h = fbm(nx, nz, 4) * 14
-
   h += fbm(x * 0.0012, z * 0.0012, 2) * 4 - 2
-
-  // --- Mountains and tactical hills -----------------------------
   h += getMountainElevation(x, z)
 
-  // --- Central plateau (Command HQ / test structures) -----------
   const plateauRadius = 90
   const plateauCenter = 4
   const plateauFalloff = plateauRadius + 40
@@ -234,7 +221,6 @@ export function terrainHeight(x: number, z: number): number {
     h = h + (plateauCenter - h) * (1 - t)
   }
 
-  // --- North-West flat strip (Airfield) -------------------------
   const afX = x + 380
   const afZ = z - 380
   const afDist = Math.sqrt(afX * afX + afZ * afZ)
@@ -244,7 +230,7 @@ export function terrainHeight(x: number, z: number): number {
     h = h + (3.5 - h) * (1 - t)
   }
 
-  // --- Deep curved East River channel (Free Fire style) ---------
+  // Deep curved East River channel
   const riverX = getRiverCenterX(z)
   const dxRiver = Math.abs(x - riverX)
   const riverBankOuter = 30
@@ -254,11 +240,9 @@ export function terrainHeight(x: number, z: number): number {
       dxRiver <= riverBedHalf
         ? 1
         : smoothstep(clamp01((riverBankOuter - dxRiver) / (riverBankOuter - riverBedHalf)))
-    // Carve bed to -1.55m so water at +0.15m is ~1.7m deep
     h = h + (-1.55 - h) * t
   }
 
-  // --- Island coastal falloff -----------------------------------
   const islandRadius = 540
   if (dist > islandRadius) {
     const edge = clamp01((dist - islandRadius) / (TERRAIN_SIZE * 0.5 - islandRadius))
@@ -266,4 +250,5 @@ export function terrainHeight(x: number, z: number): number {
   }
 
   return h
-                           }
+        }
+      
