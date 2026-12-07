@@ -18,20 +18,13 @@ export const CHUNK_SIZE = 260
 /** Subdivisions per axis. 128 keeps the mesh mobile-friendly. */
 const TERRAIN_SUBDIVISIONS = 128
 
+/** Shared curved centerline of the east river (matches roads, trees, and water). */
+export function getRiverCenterX(z: number): number {
+  return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
+}
+
 /**
  * Procedural, deterministic terrain for the Battle Royale island.
- *
- * The height field is a hand-shaped multi-octave noise function
- * (no external heightmaps) with:
- *  - a flattened central plateau (Command HQ / test structures),
- *  - a north-west flat strip (future Airfield),
- *  - gentle rolling inland hills,
- *  - a shallow north-south valley on the east side (future River),
- *  - and a smooth coastal falloff sloping to beaches below 0m.
- *
- * Vertex colors blend sand / olive-green / brown-gray / rocky slate
- * by height and slope so the terrain reads correctly with a flat,
- * non-glossy `StandardMaterial` and receives shadows.
  */
 export class TerrainSystem {
   readonly scene: Scene
@@ -57,8 +50,6 @@ export class TerrainSystem {
     this.mesh.dispose()
   }
 
-  // --- Mesh construction -----------------------------------------
-
   private createTerrainMesh(): Mesh {
     const mesh = MeshBuilder.CreateGround(
       'terrain',
@@ -83,10 +74,6 @@ export class TerrainSystem {
     return mesh
   }
 
-  /**
-   * Displaces each ground vertex along Y using the deterministic
-   * height function, then recomputes normals so lighting is correct.
-   */
   private applyHeights(mesh: Mesh): void {
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
     if (!positions) return
@@ -107,10 +94,6 @@ export class TerrainSystem {
     mesh.updateVerticesData(VertexBuffer.NormalKind, normals as unknown as number[])
   }
 
-  /**
-   * Writes per-vertex colors into the terrain based on height and
-   * local slope (estimated from the Y delta to neighbors).
-   */
   private applyVertexColors(mesh: Mesh): void {
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
     if (!positions) return
@@ -120,34 +103,40 @@ export class TerrainSystem {
 
     const sand = new Color3(0.76, 0.7, 0.55)
     const grass = new Color3(0.32, 0.38, 0.22)
+    const riverMud = new Color3(0.24, 0.23, 0.18)
     const slope = new Color3(0.4, 0.34, 0.27)
     const rock = new Color3(0.38, 0.35, 0.33)
     const slate = new Color3(0.3, 0.3, 0.34)
 
     for (let i = 0; i < vertexCount; i++) {
-      const y = positions[i * 3 + 1]
       const x = positions[i * 3]
+      const y = positions[i * 3 + 1]
       const z = positions[i * 3 + 2]
+      const dist = Math.hypot(x, z)
 
-      // Estimate local slope by sampling height a few meters away.
       const s = 6
       const hL = terrainHeight(x - s, z)
       const hR = terrainHeight(x + s, z)
       const hD = terrainHeight(x, z - s)
       const hU = terrainHeight(x, z + s)
-      const grad =
-        (Math.abs(hR - hL) + Math.abs(hU - hD)) / (2 * s)
+      const grad = (Math.abs(hR - hL) + Math.abs(hU - hD)) / (2 * s)
       const slopeFactor = Math.min(grad / 0.55, 1)
 
-      // Blend sand near low coastal areas, grass inland, brown on slopes.
-      const beach = clamp01(inverseLerp(-4, 1.5, y))
-      const base = blend(sand, grass, beach)
-      let final = blend(base, slope, slopeFactor * 0.8)
+      // Sand only along outer ocean coast (dist > 485m), NOT along the inland river
+      let base: Color3
+      if (dist > 485) {
+        const coastBlend = clamp01(inverseLerp(-3.5, 1.4, y))
+        base = blend(sand, grass, coastBlend)
+      } else {
+        // Natural dark wet soil inside the deep river channel, green grass on riverbanks
+        const wetBank = clamp01(inverseLerp(-1.2, 0.55, y))
+        base = blend(riverMud, grass, wetBank)
+      }
 
-      // Rocky gray-brown on high-altitude ridges and steep mountain
-      // slopes; dark slate on the highest peaks (y > 22).
+      let final = blend(base, slope, slopeFactor * 0.7)
+
       const highAlt = clamp01(inverseLerp(22, 40, y))
-      final = blend(final, rock, slopeFactor * 0.7)
+      final = blend(final, rock, slopeFactor * 0.65)
       final = blend(final, slate, highAlt)
 
       colors[i * 4] = final.r
@@ -161,12 +150,6 @@ export class TerrainSystem {
   }
 }
 
-// --- Deterministic noise + height field ---------------------------
-
-/**
- * Cheap deterministic hash-based value noise in 2D. No randomness
- * at runtime so the terrain is identical across reloads/devices.
- */
 function hash2(ix: number, iz: number): number {
   let h = ix * 374761393 + iz * 668265263
   h = (h ^ (h >> 13)) * 1274126177
@@ -194,7 +177,6 @@ function valueNoise(x: number, z: number): number {
   return nx0 + (nx1 - nx0) * sz
 }
 
-/** Multi-octave fractal value noise in [0,1]. */
 function fbm(x: number, z: number, octaves: number): number {
   let value = 0
   let amplitude = 0.5
@@ -229,7 +211,6 @@ function blend(a: Color3, b: Color3, t: number): Color3 {
 
 /**
  * Height of the terrain at world coordinates (x, z), in meters.
- * Shapes the locked island blueprint described above.
  */
 export function terrainHeight(x: number, z: number): number {
   const dist = Math.sqrt(x * x + z * z)
@@ -237,27 +218,23 @@ export function terrainHeight(x: number, z: number): number {
   // --- Base rolling inland hills via multi-octave noise ----------
   const nx = x * 0.0035
   const nz = z * 0.0035
-  let h = fbm(nx, nz, 4) * 14 // 0..14m rolling hills
+  let h = fbm(nx, nz, 4) * 14
 
-  // Secondary lower-frequency detail for gentle variation.
   h += fbm(x * 0.0012, z * 0.0012, 2) * 4 - 2
 
   // --- Mountains and tactical hills -----------------------------
-  // Added on top of the base terrain so mesh vertices, normals, and
-  // height queries all stay synchronized.
   h += getMountainElevation(x, z)
 
   // --- Central plateau (Command HQ / test structures) -----------
   const plateauRadius = 90
-  const plateauCenter = 4 // target plateau height ~4m
+  const plateauCenter = 4
   const plateauFalloff = plateauRadius + 40
   if (dist < plateauFalloff) {
     const t = smoothstep(clamp01((dist - plateauRadius) / 40))
-    // Blend terrain toward plateau height near the center.
     h = h + (plateauCenter - h) * (1 - t)
   }
 
-  // --- North-West flat strip (future Airfield) ------------------
+  // --- North-West flat strip (Airfield) -------------------------
   const afX = x + 380
   const afZ = z - 380
   const afDist = Math.sqrt(afX * afX + afZ * afZ)
@@ -267,27 +244,26 @@ export function terrainHeight(x: number, z: number): number {
     h = h + (3.5 - h) * (1 - t)
   }
 
-  // --- East-side shallow valley (future River Valley) -----------
-  // Channel centered around x in [260, 340], running north-south.
-  if (x > 200 && x < 400) {
-    const channelCenter = 300
-    const channelHalf = 40
-    const dx = Math.abs(x - channelCenter)
-    if (dx < channelHalf + 30) {
-      const t = smoothstep(clamp01((channelHalf + 30 - dx) / 30))
-      // Lower the terrain toward ~1m to form a shallow valley floor.
-      h = h + (1 - h) * t * 0.7
-    }
+  // --- Deep curved East River channel (Free Fire style) ---------
+  const riverX = getRiverCenterX(z)
+  const dxRiver = Math.abs(x - riverX)
+  const riverBankOuter = 30
+  const riverBedHalf = 11
+  if (dxRiver < riverBankOuter) {
+    const t =
+      dxRiver <= riverBedHalf
+        ? 1
+        : smoothstep(clamp01((riverBankOuter - dxRiver) / (riverBankOuter - riverBedHalf)))
+    // Carve bed to -1.55m so water at +0.15m is ~1.7m deep
+    h = h + (-1.55 - h) * t
   }
 
-  // --- Island coastal falloff ------------------------------------
-  // Beyond ~540m from center, slope down below 0m to form beaches.
+  // --- Island coastal falloff -----------------------------------
   const islandRadius = 540
   if (dist > islandRadius) {
     const edge = clamp01((dist - islandRadius) / (TERRAIN_SIZE * 0.5 - islandRadius))
-    // Subtract up to ~8m toward the outer edges (reaching ~-4m).
     h = h - edge * (h + 8)
   }
 
   return h
-}
+                           }
