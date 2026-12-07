@@ -44,6 +44,7 @@ export class BuildingSystem {
   private readonly floorsMesh: Mesh
   private readonly roofsMesh: Mesh
   private readonly woodMesh: Mesh
+  private readonly ironFenceMesh: Mesh
   private readonly containersMesh: Mesh
   private readonly runwayMesh: Mesh
 
@@ -88,6 +89,13 @@ export class BuildingSystem {
     woodMat.emissiveColor = new Color3(0.18, 0.14, 0.1)
     woodMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
+    // Dark gunmetal wrought-iron material for compound perimeter fences
+    const ironFenceMat = new StandardMaterial('ironFenceMat', scene)
+    ironFenceMat.diffuseColor = new Color3(0.18, 0.2, 0.23)
+    ironFenceMat.emissiveColor = new Color3(0.05, 0.055, 0.065)
+    ironFenceMat.specularColor = new Color3(0.45, 0.48, 0.54)
+    ironFenceMat.specularPower = 36
+
     const containerTex = new Texture('/assets/textures/container.jpg', scene)
     containerTex.uScale = 1
     containerTex.vScale = 1
@@ -111,13 +119,14 @@ export class BuildingSystem {
     const floorParts: Mesh[] = []
     const roofParts: Mesh[] = []
     const woodParts: Mesh[] = []
+    const ironFenceParts: Mesh[] = []
     const containerParts: Mesh[] = []
     const runwayParts: Mesh[] = []
 
-    this.buildEastVillage(scene, wallParts, floorParts, roofParts, woodParts)
+    this.buildEastVillage(scene, wallParts, floorParts, roofParts, woodParts, ironFenceParts)
     this.buildSouthSupplyPort(scene, wallParts, floorParts, roofParts, woodParts, containerParts)
     this.buildNorthWestAirfield(scene, wallParts, floorParts, roofParts, woodParts, runwayParts)
-    this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts)
+    this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts, ironFenceParts)
 
     for (const wt of this.watchtowerSpots) {
       this.addWatchtowerStairs(scene, woodParts, wt)
@@ -134,6 +143,10 @@ export class BuildingSystem {
 
     this.woodMesh = Mesh.MergeMeshes(woodParts, true, true) ?? (woodParts[0] as Mesh)
     this.woodMesh.material = woodMat
+
+    this.ironFenceMesh =
+      Mesh.MergeMeshes(ironFenceParts, true, true) ?? (ironFenceParts[0] as Mesh)
+    this.ironFenceMesh.material = ironFenceMat
 
     this.containersMesh =
       Mesh.MergeMeshes(containerParts, true, true) ?? (containerParts[0] as Mesh)
@@ -169,17 +182,14 @@ export class BuildingSystem {
         targetHeight: wt.targetHeight,
       })),
 
-      // Wide Chalet houses (house_1.glb - 8.5m)
       { file: 'house_1.glb', x: 52, z: -18, rotY: -1.57, targetHeight: 8.5 },
       { file: 'house_1.glb', x: 356, z: 16, rotY: 1.57, targetHeight: 8.5 },
       { file: 'house_1.glb', x: 454, z: -16, rotY: -1.57, targetHeight: 8.5 },
 
-      // Single-room classic houses (house_2.glb - 5.5m)
       { file: 'house_2.glb', x: -52, z: 18, rotY: 1.57, targetHeight: 5.5 },
       { file: 'house_2.glb', x: 358, z: -16, rotY: 1.57, targetHeight: 5.5 },
       { file: 'house_2.glb', x: 452, z: 20, rotY: -1.57, targetHeight: 5.5 },
 
-      // 3-story town buildings (building_1.glb - 13.5m)
       { file: 'building_1.glb', x: 52, z: 22, rotY: -1.57, targetHeight: 13.5 },
       { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5 },
       { file: 'building_1.glb', x: -265, z: -286, rotY: 0.25, targetHeight: 13.5 },
@@ -215,7 +225,96 @@ export class BuildingSystem {
         m.setEnabled(false)
       }
     }
-       }
+  }
+
+  /**
+   * Builds a terrain-following iron fence (lohe ki baad) with vertical steel posts,
+   * 3 horizontal rails, and vertical iron bars so it never floats or stretches.
+   */
+  private addIronFence(
+    scene: Scene,
+    fenceParts: Mesh[],
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    height = 2.35,
+  ): void {
+    const dx = x2 - x1
+    const dz = z2 - z1
+    const totalLen = Math.hypot(dx, dz)
+    if (totalLen < 0.5) return
+
+    const bayLen = 3.2
+    const bays = Math.max(1, Math.round(totalLen / bayLen))
+    const rotY = Math.atan2(-dz, dx)
+
+    const addPost = (px: number, pz: number): void => {
+      const gy = this.getHeightAt(px, pz)
+      const bury = 0.65
+      this.addWorldBox(
+        scene,
+        fenceParts,
+        'ironPost',
+        0.15,
+        height + bury,
+        0.15,
+        new Vector3(px, gy + (height - bury) * 0.5, pz),
+        rotY,
+      )
+    }
+
+    for (let i = 0; i < bays; i++) {
+      const t0 = i / bays
+      const t1 = (i + 1) / bays
+      const ax = x1 + dx * t0
+      const az = z1 + dz * t0
+      const bx = x1 + dx * t1
+      const bz = z1 + dz * t1
+      const mx = (ax + bx) * 0.5
+      const mz = (az + bz) * 0.5
+      const segLen = Math.hypot(bx - ax, bz - az)
+      const midY = this.getHeightAt(mx, mz)
+
+      addPost(ax, az)
+
+      // Bottom, middle, and top horizontal iron rails
+      const railHeights = [0.35, height * 0.52, height - 0.12]
+      for (const ry of railHeights) {
+        this.addWorldBox(
+          scene,
+          fenceParts,
+          'ironRail',
+          segLen + 0.06,
+          0.09,
+          0.08,
+          new Vector3(mx, midY + ry, mz),
+          rotY,
+        )
+      }
+
+      // 3 vertical iron bars (sariye) per bay
+      for (let b = 1; b <= 3; b++) {
+        const bt = b / 4
+        const px = ax + (bx - ax) * bt
+        const pz = az + (bz - az) * bt
+        const py = this.getHeightAt(px, pz)
+        const barH = height - 0.22
+        this.addWorldBox(
+          scene,
+          fenceParts,
+          'ironBar',
+          0.06,
+          barH,
+          0.06,
+          new Vector3(px, py + barH * 0.5 + 0.14, pz),
+          rotY,
+        )
+      }
+    }
+
+    addPost(x2, z2)
+                                       }
 
   private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
     const gy = this.getHeightAt(wt.x, wt.z)
@@ -483,7 +582,6 @@ export class BuildingSystem {
       const stairZ1 = -hd * 0.44
       const stairZ2 = hd * 0.44
 
-      // Solid overlapping steps reaching cleanly up to 2nd-floor landing
       const steps = 16
       for (let i = 0; i < steps; i++) {
         const t0 = i / steps
@@ -494,17 +592,14 @@ export class BuildingSystem {
         const sy1 = Math.max(0.2, sy2 - 0.34)
         this.addLocalBox(ctx, wood, stairX1 - 0.06, sy1, sz1, stairX2 + 0.06, sy2, sz2)
       }
-      // Entry posts at bottom of stairs
       this.addLocalBox(ctx, wood, stairX1 - 0.14, 0.2, stairZ1, stairX1 - 0.02, 1.1, stairZ1 + 0.22)
       this.addLocalBox(ctx, wood, stairX2 + 0.02, 0.2, stairZ1, stairX2 + 0.14, 1.1, stairZ1 + 0.22)
 
-      // Complete 2nd-floor slab around stairwell INCLUDING the top landing (stairZ2 -> hd)
       this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.04, f2FloorY, hd)
       this.addLocalBox(ctx, floors, stairX2 + 0.04, f1Top, -hd, hw, f2FloorY, hd)
       this.addLocalBox(ctx, floors, stairX1 - 0.04, f1Top, -hd, stairX2 + 0.04, f2FloorY, stairZ1 - 0.06)
       this.addLocalBox(ctx, floors, stairX1 - 0.04, f1Top, stairZ2 - 0.06, stairX2 + 0.04, f2FloorY, hd)
 
-      // Safety guard rails on 2nd floor along the open sides of the stairwell
       this.addLocalBox(ctx, wood, stairX1 - 0.14, f2FloorY, stairZ1 - 0.06, stairX1 - 0.02, f2FloorY + 0.9, stairZ2)
       this.addLocalBox(ctx, wood, stairX2 + 0.02, f2FloorY, stairZ1 - 0.06, stairX2 + 0.14, f2FloorY + 0.9, stairZ2)
       this.addLocalBox(ctx, wood, stairX1 - 0.14, f2FloorY, stairZ1 - 0.14, stairX2 + 0.14, f2FloorY + 0.9, stairZ1 - 0.02)
@@ -575,7 +670,7 @@ export class BuildingSystem {
       rotY,
       -slope,
     )
-        }
+      }
 
   private addWalkInContainer(
     scene: Scene,
@@ -625,6 +720,7 @@ export class BuildingSystem {
     floors: Mesh[],
     roofs: Mesh[],
     wood: Mesh[],
+    ironFences: Mesh[],
   ): void {
     const houses: Array<{ x: number; z: number; w: number; d: number; floors: number; rot: number }> =
       [
@@ -642,9 +738,13 @@ export class BuildingSystem {
       this.addEnterableHouse(scene, walls, floors, roofs, wood, h.x, h.z, h.w, h.d, h.floors, h.rot)
     }
 
+    // Terrain-following iron fence around East Village perimeter (with wide entry gaps)
+    this.addIronFence(scene, ironFences, 368, -46, 398, -46, 2.3)
+    this.addIronFence(scene, ironFences, 412, -46, 444, -46, 2.3)
+    this.addIronFence(scene, ironFences, 368, 52, 398, 52, 2.3)
+    this.addIronFence(scene, ironFences, 412, 52, 444, 52, 2.3)
+
     const gy = this.getHeightAt(405, 0)
-    this.addWorldBox(scene, walls, 'villageWallN', 76, 3.0, 0.5, new Vector3(406, gy + 0.4, -46))
-    this.addWorldBox(scene, walls, 'villageWallS', 76, 3.0, 0.5, new Vector3(406, gy + 0.4, 52))
     this.addWorldBox(scene, wood, 'villageCrate1', 1.4, 1.4, 1.4, new Vector3(392, gy + 0.7, -14), 0.3)
     this.addWorldBox(scene, wood, 'villageCrate2', 1.2, 1.2, 1.2, new Vector3(418, gy + 0.6, 16), -0.2)
   }
@@ -765,12 +865,15 @@ export class BuildingSystem {
     walls: Mesh[],
     roofs: Mesh[],
     wood: Mesh[],
+    ironFences: Mesh[],
   ): void {
     const gy = this.getHeightAt(0, 0)
-    this.addWorldBox(scene, walls, 'hqWallNW', 28, 3.0, 0.6, new Vector3(-24, gy + 0.9, -38))
-    this.addWorldBox(scene, walls, 'hqWallNE', 28, 3.0, 0.6, new Vector3(24, gy + 0.9, -38))
-    this.addWorldBox(scene, walls, 'hqWallSW', 28, 3.0, 0.6, new Vector3(-24, gy + 0.9, 38))
-    this.addWorldBox(scene, walls, 'hqWallSE', 28, 3.0, 0.6, new Vector3(24, gy + 0.9, 38))
+
+    // Iron military perimeter fences around Command HQ (instead of stretched plaster walls)
+    this.addIronFence(scene, ironFences, -38, -38, -9, -38, 2.5)
+    this.addIronFence(scene, ironFences, 9, -38, 38, -38, 2.5)
+    this.addIronFence(scene, ironFences, -38, 38, -9, 38, 2.5)
+    this.addIronFence(scene, ironFences, 9, 38, 38, 38, 2.5)
 
     this.addWorldBox(scene, roofs, 'hqNorthGateRoof', 14, 0.5, 4.5, new Vector3(0, gy + 4.8, -38))
     this.addWorldBox(scene, walls, 'hqNGateP1', 0.7, 5.2, 0.7, new Vector3(-6.4, gy + 2.2, -39.6))
@@ -787,5 +890,4 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-                                                                              }
-      
+    }
