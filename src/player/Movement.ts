@@ -8,7 +8,8 @@ export type PlayerStance = 'stand' | 'crouch' | 'prone'
 
 /**
  * Handles player locomotion, stance transitions, gravity/jumping,
- * smooth character rotation, terrain/surface grounding, and obstacle collisions.
+ * smooth character rotation, anti-sink grounding, and multi-ray solid collisions
+ * for trees, rocks, fences, buildings, and bridges.
  */
 export class Movement {
   private readonly scene: Scene
@@ -17,6 +18,7 @@ export class Movement {
   private readonly movePad: MovePad
   private readonly camera: Camera
   private readonly getHeightAt: (x: number, z: number) => number
+  private readonly playerMeshes: Set<AbstractMesh>
 
   private stance: PlayerStance = 'stand'
   private velocityY = 0
@@ -42,6 +44,7 @@ export class Movement {
     this.movePad = movePad
     this.camera = camera
     this.getHeightAt = getHeightAt
+    this.playerMeshes = new Set(character.getMeshes())
   }
 
   getCameraHeightOffset(): number {
@@ -53,7 +56,6 @@ export class Movement {
   update(dt: number): void {
     const input = this.movePad.pollInput()
 
-    // Handle stance toggles (Crouch / Prone)
     if (input.crouchToggled) {
       this.stance = this.stance === 'crouch' ? 'stand' : 'crouch'
       this.movePad.setStanceHighlight(this.stance)
@@ -65,13 +67,11 @@ export class Movement {
       if (this.stance === 'prone') this.movePad.setSprint(false)
     }
 
-    // Pressing RUN while crouched/prone automatically stands the player up
     if (input.sprintJustEnabled && this.stance !== 'stand') {
       this.stance = 'stand'
       this.movePad.setStanceHighlight(this.stance)
     }
 
-    // Jump (if crouched/prone, pressing jump stands up first)
     if (input.jumpPressed && this.isGrounded) {
       if (this.stance !== 'stand') {
         this.stance = 'stand'
@@ -82,14 +82,12 @@ export class Movement {
       }
     }
 
-    // Calculate world-space movement direction relative to camera
     const basis = this.camera.getHorizontalBasis()
     const moveX = basis.forwardX * input.z + basis.rightX * input.x
     const moveZ = basis.forwardZ * input.z + basis.rightZ * input.x
     const moveLen = Math.hypot(moveX, moveZ)
     const isMoving = moveLen > 0.05
 
-    // Determine movement speed & animation state
     let speed = 0
     let animState: CharacterAnimState = 'idle'
 
@@ -103,16 +101,14 @@ export class Movement {
       } else if (input.sprint) {
         speed = 8.4
         animState = 'sprint'
-            } else {
+      } else {
         speed = 2.8
         animState = 'walk'
-        
       }
 
       const dirX = moveX / moveLen
       const dirZ = moveZ / moveLen
 
-      // Smooth character rotation toward movement direction
       const targetYaw = Math.atan2(dirX, dirZ)
       this.character.rotationY = this.lerpAngle(
         this.character.rotationY,
@@ -120,11 +116,17 @@ export class Movement {
         Math.min(1, dt * 12),
       )
 
-      // Horizontal obstacle collision check
       const stepDist = speed * dt
-      if (!this.isBlockedAhead(dirX, dirZ, stepDist + 0.45)) {
-        const nextX = Math.max(-this.mapLimit, Math.min(this.mapLimit, this.character.position.x + dirX * stepDist))
-        const nextZ = Math.max(-this.mapLimit, Math.min(this.mapLimit, this.character.position.z + dirZ * stepDist))
+      const checkDist = stepDist + 0.52
+      if (!this.isBlockedAhead(dirX, dirZ, checkDist)) {
+        const nextX = Math.max(
+          -this.mapLimit,
+          Math.min(this.mapLimit, this.character.position.x + dirX * stepDist),
+        )
+        const nextZ = Math.max(
+          -this.mapLimit,
+          Math.min(this.mapLimit, this.character.position.z + dirZ * stepDist),
+        )
         this.character.position.x = nextX
         this.character.position.z = nextZ
       }
@@ -132,7 +134,6 @@ export class Movement {
       animState = this.stance === 'stand' ? 'idle' : this.stance
     }
 
-    // Vertical gravity & surface/terrain grounding (roads, bridges, stairs, floors, crates)
     const supportY = this.getSupportHeight(
       this.character.position.x,
       this.character.position.z,
@@ -152,12 +153,13 @@ export class Movement {
     } else {
       const dropDist = this.character.position.y - supportY
       if (dropDist > this.maxSnapDown) {
-        // Walked off a ledge/bridge/crate: fall smoothly with gravity
         this.isGrounded = false
         this.velocityY = 0
+      } else if (this.character.position.y < supportY) {
+        // Instant upward clamp so feet/knees NEVER sink into soil on slopes
+        this.character.position.y = supportY
       } else {
-        // Smoothly follow slopes, roads, and stairs
-        const blend = Math.min(1, dt * 22)
+        const blend = Math.min(1, dt * 24)
         this.character.position.y += (supportY - this.character.position.y) * blend
       }
     }
@@ -165,22 +167,17 @@ export class Movement {
     this.animation.update(dt, animState, isMoving)
   }
 
-  /**
-   * Finds the highest walkable surface beneath the player (terrain, roads, bridges,
-   * stairs, crates, or house floors) without snapping to roofs overhead.
-   */
   private getSupportHeight(x: number, z: number, currentY: number): number {
     const terrainY = this.getHeightAt(x, z)
     const probeOriginY = Math.max(currentY, terrainY) + this.maxStepUp
     const rayLength = this.maxStepUp + 4.5
 
     const ray = new Ray(new Vector3(x, probeOriginY, z), new Vector3(0, -1, 0), rayLength)
-    const hit = this.scene.pickWithRay(ray, (mesh) => this.isWalkableMesh(mesh))
+    const hit = this.scene.pickWithRay(ray, (mesh) => this.isWalkableSurface(mesh))
 
     if (hit && hit.hit && hit.pickedPoint) {
       const normal = hit.getNormal(true)
-      // Accept surfaces that are reasonably flat/walkable (floors, stairs, ramps, roads)
-      if (!normal || normal.y > 0.45) {
+      if (!normal || normal.y > 0.5) {
         return Math.max(terrainY, hit.pickedPoint.y)
       }
     }
@@ -188,7 +185,9 @@ export class Movement {
     return terrainY
   }
 
-  private isWalkableMesh(mesh: AbstractMesh): boolean {
+  /** Surfaces the player can stand/walk on (excludes rocks, trees, fences, water, player). */
+  private isWalkableSurface(mesh: AbstractMesh): boolean {
+    if (this.playerMeshes.has(mesh)) return false
     if (!mesh.isPickable || !mesh.isEnabled() || !mesh.isVisible) return false
     const name = mesh.name.toLowerCase()
     if (
@@ -197,31 +196,87 @@ export class Movement {
       name.includes('sky') ||
       name.includes('leaf') ||
       name.includes('leaves') ||
-      name.includes('foliage')
+      name.includes('foliage') ||
+      name.includes('treetrunk') ||
+      name.includes('rock') ||
+      name.includes('boulder') ||
+      name.includes('ironchain') ||
+      name.includes('ironfence') ||
+      name.includes('bush') ||
+      name.includes('plant')
     ) {
       return false
     }
     return true
   }
 
-  private isBlockedAhead(dirX: number, dirZ: number, checkDist: number): boolean {
-    const rayY = this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 0.95
-    const origin = new Vector3(
-      this.character.position.x,
-      this.character.position.y + rayY,
-      this.character.position.z,
-    )
-    const ray = new Ray(origin, new Vector3(dirX, 0, dirZ), checkDist)
-    const hit = this.scene.pickWithRay(
-      ray,
-      (mesh) => this.isWalkableMesh(mesh),
-    )
-    if (!hit || !hit.hit) return false
-
-    // Ignore walkable terrain slopes; block only steep walls/obstacles
-    const normal = hit.getNormal(true)
-    if (normal && Math.abs(normal.y) > 0.65) return false
+  /** Solid obstacles that block horizontal movement (includes invisible tree trunk colliders). */
+  private isBlockingObstacle(mesh: AbstractMesh): boolean {
+    if (this.playerMeshes.has(mesh)) return false
+    if (!mesh.isPickable || !mesh.isEnabled()) return false
+    const name = mesh.name.toLowerCase()
+    if (name.includes('treetrunk')) return true
+    if (!mesh.isVisible) return false
+    if (
+      name === 'terrain' ||
+      name.includes('road') ||
+      name.includes('runway') ||
+      name.includes('water') ||
+      name.includes('cloud') ||
+      name.includes('sky') ||
+      name.includes('leaf') ||
+      name.includes('leaves') ||
+      name.includes('foliage') ||
+      name.includes('bush') ||
+      name.includes('plant')
+    ) {
+      return false
+    }
     return true
+  }
+
+  /** Multi-ray shoulder + knee/chest fan so player cannot clip into rocks, trees, or fences. */
+  private isBlockedAhead(dirX: number, dirZ: number, checkDist: number): boolean {
+    const rightX = -dirZ
+    const rightZ = dirX
+    const lateralOffsets = [0, -0.32, 0.32]
+    const heights =
+      this.stance === 'prone'
+        ? [0.35]
+        : this.stance === 'crouch'
+          ? [0.45, 0.85]
+          : [0.48, 1.1]
+
+    for (const hOff of heights) {
+      for (const lat of lateralOffsets) {
+        const ox = this.character.position.x + rightX * lat
+        const oy = this.character.position.y + hOff
+        const oz = this.character.position.z + rightZ * lat
+        const ray = new Ray(new Vector3(ox, oy, oz), new Vector3(dirX, 0, dirZ), checkDist)
+        const hit = this.scene.pickWithRay(ray, (mesh) => this.isBlockingObstacle(mesh))
+
+        if (hit && hit.hit && hit.pickedMesh) {
+          const name = hit.pickedMesh.name.toLowerCase()
+          // Always block rocks, tree trunks, and chain-link fences even on angled faces
+          if (
+            name.includes('rock') ||
+            name.includes('boulder') ||
+            name.includes('treetrunk') ||
+            name.includes('iron') ||
+            name.includes('fence') ||
+            name.includes('chain')
+          ) {
+            return true
+          }
+          const normal = hit.getNormal(true)
+          if (!normal || Math.abs(normal.y) <= 0.65) {
+            return true
+          }
+        }
+      }
+    }
+
+    return false
   }
 
   private lerpAngle(current: number, target: number, t: number): number {
@@ -229,4 +284,5 @@ export class Movement {
     if (diff < -Math.PI) diff += Math.PI * 2
     return current + diff * t
   }
-          }
+                   }
+        
