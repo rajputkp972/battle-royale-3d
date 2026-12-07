@@ -132,10 +132,8 @@ export class MovePad {
       mag = 1
     }
 
-    const sprint =
-      this.sprintToggle ||
-      this.keys.has('shift') ||
-      (this.joyMag > 0.88 && this.joyZ > 0.5)
+     const sprint = this.sprintToggle || this.keys.has('shift')
+    
 
     const input: MoveInput = {
       x,
