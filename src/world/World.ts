@@ -126,9 +126,10 @@ export class World {
   }
 
   private enhanceTerrainDetail(): void {
-    const grassTex = new Texture('/assets/textures/grass.jpg', this.scene)
-    grassTex.uScale = 120
-    grassTex.vScale = 120
+    // Use natural soil texture on terrain so earthy ground is clearly visible
+    const soilTex = new Texture('/assets/textures/soil.jpg', this.scene)
+    soilTex.uScale = 95
+    soilTex.vScale = 95
 
     for (const mesh of this.scene.meshes) {
       if (
@@ -137,7 +138,9 @@ export class World {
         mesh.material instanceof StandardMaterial &&
         !mesh.material.diffuseTexture
       ) {
-        mesh.material.diffuseTexture = grassTex
+        mesh.material.diffuseTexture = soilTex
+        mesh.material.diffuseColor = new Color3(1.18, 1.08, 0.94)
+        mesh.material.emissiveColor = new Color3(0.08, 0.065, 0.045)
       }
     }
   }
@@ -336,4 +339,5 @@ export class World {
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
     return mat
   }
-}
+      }
+       
