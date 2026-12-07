@@ -177,7 +177,7 @@ export class WaterSystem {
     return mesh
   }
 
-  /** Procedural teal-blue ripple texture for realistic water without external files. */
+  /** Procedural teal-blue ripple texture using standard canvas methods. */
   private createWaterTexture(
     scene: Scene,
     name: string,
@@ -189,33 +189,21 @@ export class WaterSystem {
     ctx.fillStyle = deepOcean ? '#124c66' : '#1b6378'
     ctx.fillRect(0, 0, 256, 256)
 
-    // Soft layered water currents and light ripples
-    let seed = deepOcean ? 54321 : 12345
-    const rand = (): number => {
-      seed = (seed * 1664525 + 1013904223) >>> 0
-      return seed / 4294967296
-    }
-
-    for (let i = 0; i < 180; i++) {
-      const x = rand() * 256
-      const y = rand() * 256
-      const w = 18 + rand() * 44
-      const h = 3 + rand() * 7
-      const pick = rand()
-      if (pick < 0.45) {
-        ctx.fillStyle = deepOcean
-          ? 'rgba(10, 56, 78, 0.35)'
-          : 'rgba(16, 74, 92, 0.35)'
-      } else if (pick < 0.85) {
-        ctx.fillStyle = deepOcean
-          ? 'rgba(34, 118, 148, 0.32)'
-          : 'rgba(44, 138, 162, 0.34)'
-      } else {
-        ctx.fillStyle = 'rgba(180, 232, 245, 0.22)'
-      }
+    for (let y = 0; y < 256; y += 12) {
+      ctx.strokeStyle =
+        y % 24 === 0
+          ? 'rgba(180, 232, 245, 0.28)'
+          : deepOcean
+            ? 'rgba(10, 56, 78, 0.36)'
+            : 'rgba(16, 74, 92, 0.34)'
+      ctx.lineWidth = 2.5
       ctx.beginPath()
-      ctx.ellipse(x, y, w * 0.5, h * 0.5, 0, 0, Math.PI * 2)
-      ctx.fill()
+      for (let x = 0; x <= 256; x += 16) {
+        const waveY = y + Math.sin((x / 256) * Math.PI * 4 + y * 0.12) * 3.5
+        if (x === 0) ctx.moveTo(x, waveY)
+        else ctx.lineTo(x, waveY)
+      }
+      ctx.stroke()
     }
 
     tex.wrapU = Texture.WRAP_ADDRESSMODE
@@ -223,4 +211,5 @@ export class WaterSystem {
     tex.update()
     return tex
   }
-    }
+      }
+        
