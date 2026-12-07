@@ -31,10 +31,9 @@ interface PreparedGlbPart {
 }
 
 /**
- * 100% GLB Forest with 4-Quadrant Frustum Culling (170 total trees):
+ * 100% GLB Forest with 4-Quadrant Frustum Culling (240 total trees):
  * - 30 detailed heavy GLB trees (tree_1.glb + tree_3.glb) at landmarks & groves
- * - 140 lightweight green pine GLB trees (tree_2.glb) across the island
- * Splits thin instances into NW/NE/SW/SE quadrants so off-screen trees are culled.
+ * - 210 lightweight green pine GLB trees (tree_2.glb) spread across open grounds for cover
  */
 export class TreeSystem {
   private readonly scene: Scene
@@ -67,7 +66,7 @@ export class TreeSystem {
     this.shadowDiscMesh.isPickable = false
     this.shadowDiscMesh.alwaysSelectAsActiveMesh = true
 
-    const forest = this.generate170GlbForest()
+    const forest = this.generateGlbForest()
     this.pineTotal = forest.pineSpots.length
     this.heavyTotal = forest.leafySpots.length + forest.twistedSpots.length
     this.shadowTotal = forest.shadowCount
@@ -132,7 +131,6 @@ export class TreeSystem {
       const parts = await this.loadNormalizedGlbParts(fileName, brightenPine)
       if (parts.length === 0) return
 
-      // Partition trees into 4 world quadrants (NW, NE, SW, SE) for frustum culling
       const buckets: TreePlacement[][] = [[], [], [], []]
       for (const s of spots) {
         const idx = (s.x >= 0 ? 1 : 0) + (s.z >= 0 ? 2 : 0)
@@ -161,7 +159,7 @@ export class TreeSystem {
             const wMat = Matrix.Compose(
               new Vector3(s.height * s.widthMul, s.height, s.height * s.widthMul),
               Quaternion.FromEulerAngles(s.tiltX, s.rotY, s.tiltZ),
-              new Vector3(s.x, s.y - 0.25, s.z),
+              new Vector3(s.x, s.y - 0.35, s.z),
             )
             part.preTransform.multiply(wMat).copyToArray(buffer, i * 16)
           }
@@ -304,13 +302,13 @@ export class TreeSystem {
     }
 
     return parts
-  }
+              }
 
   private getRiverCenterX(z: number): number {
     return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
   }
 
-  private generate170GlbForest(): {
+  private generateGlbForest(): {
     pineSpots: TreePlacement[]
     leafySpots: TreePlacement[]
     twistedSpots: TreePlacement[]
@@ -368,15 +366,15 @@ export class TreeSystem {
       for (let k = 0; k < 16; k++) shadowMatrices.push(sm[k] ?? 0)
     }
 
-    // 1. Hand-picked 14 heavy landmark trees around HQ, Bridges, Village, Port, Airfield
+    // 1. Hand-picked landmark trees (kept strictly clear of the river & concrete banks)
     const landmarkHeavy: Array<{ type: 'leafy' | 'twisted'; x: number; z: number; h: number; rot: number }> = [
       { type: 'leafy', x: -70, z: -14, h: 10.8, rot: 0.6 },
       { type: 'leafy', x: 78, z: -10, h: 11.2, rot: 2.1 },
       { type: 'twisted', x: 38, z: -62, h: 10.6, rot: 1.1 },
       { type: 'twisted', x: -38, z: 62, h: 11.0, rot: 2.4 },
-      { type: 'leafy', x: 242, z: -42, h: 11.0, rot: 0.5 },
-      { type: 'leafy', x: 342, z: 32, h: 11.2, rot: 1.4 },
-      { type: 'twisted', x: 244, z: 44, h: 10.8, rot: 2.7 },
+      { type: 'leafy', x: 232, z: -42, h: 11.0, rot: 0.5 },
+      { type: 'leafy', x: 356, z: 32, h: 11.2, rot: 1.4 },
+      { type: 'twisted', x: 234, z: 44, h: 10.8, rot: 2.7 },
       { type: 'leafy', x: 476, z: 22, h: 11.0, rot: 0.4 },
       { type: 'twisted', x: 454, z: 72, h: 11.2, rot: 2.1 },
       { type: 'leafy', x: -64, z: 316, h: 11.0, rot: 0.9 },
@@ -387,8 +385,9 @@ export class TreeSystem {
     ]
 
     for (const s of landmarkHeavy) {
+      if (Math.abs(s.x - this.getRiverCenterX(s.z)) < 36) continue
       const y = this.getHeightAt(s.x, s.z)
-      if (y < 0.8) continue
+      if (y < 1.5) continue
       const item: TreePlacement = {
         x: s.x,
         y,
@@ -408,7 +407,8 @@ export class TreeSystem {
     const pickSpot = (minDistSq: number): { x: number; y: number; z: number } | null => {
       let x: number
       let z: number
-      if (rand() < 0.75) {
+      // Spread 52% of trees across open grounds for player cover, 48% in groves
+      if (rand() < 0.48) {
         const g = groves[Math.floor(rand() * groves.length)]
         if (!g) return null
         const angle = rand() * Math.PI * 2
@@ -416,20 +416,21 @@ export class TreeSystem {
         x = g.x + Math.cos(angle) * dist
         z = g.z + Math.sin(angle) * dist
       } else {
-        x = (rand() - 0.5) * 1120
-        z = (rand() - 0.5) * 1120
+        x = (rand() - 0.5) * 1080
+        z = (rand() - 0.5) * 1080
       }
 
       for (const zone of noTreeZones) {
         if (Math.hypot(x - zone.x, z - zone.z) < zone.r) return null
       }
-      if (Math.abs(x - this.getRiverCenterX(z)) < 30) return null
-      if (Math.abs(z) < 11 && x > -440 && x < 465) return null
-      if (Math.abs(x) < 11 && z > -430 && z < 435) return null
-      if (Math.abs(z - 260) < 10.5 && x > -350 && x < 455) return null
+      // Keep 36m clearance from river centerline so NO tree ever spawns in water or on banks
+      if (Math.abs(x - this.getRiverCenterX(z)) < 36) return null
+      if (Math.abs(z) < 12 && x > -440 && x < 465) return null
+      if (Math.abs(x) < 12 && z > -430 && z < 435) return null
+      if (Math.abs(z - 260) < 11 && x > -350 && x < 455) return null
 
       const y = this.getHeightAt(x, z)
-      if (y < 2.0 || y > 44) return null
+      if (y < 2.2 || y > 44) return null
 
       const hR = this.getHeightAt(x + 2.5, z)
       const hL = this.getHeightAt(x - 2.5, z)
@@ -447,7 +448,7 @@ export class TreeSystem {
       return { x, y, z }
     }
 
-    // 2. Fill remaining heavy GLB trees up to exact 30 total
+    // 2. Fill remaining heavy GLB trees up to 30 total
     let attempts = 0
     while (leafySpots.length + twistedSpots.length < 30 && attempts < 4000) {
       attempts++
@@ -471,14 +472,14 @@ export class TreeSystem {
       addShadow(pt.x, pt.y, pt.z, height, rotY)
     }
 
-    // 3. Place exact 140 lightweight green pine GLB trees (tree_2.glb)
+    // 3. Place 210 lightweight green pine GLB trees (tree_2.glb) across open fields
     attempts = 0
-    while (pineSpots.length < 140 && attempts < 10000) {
+    while (pineSpots.length < 210 && attempts < 14000) {
       attempts++
-      const pt = pickSpot(64)
+      const pt = pickSpot(56)
       if (!pt) continue
       const rotY = rand() * Math.PI * 2
-      const height = 11.2 + rand() * 5.2
+      const height = 11.0 + rand() * 5.2
       pineSpots.push({
         x: pt.x,
         y: pt.y,
@@ -523,5 +524,5 @@ export class TreeSystem {
       return s / 4294967296
     }
   }
-  }
-        
+       }
+      
