@@ -3,6 +3,7 @@ import {
   Matrix,
   Mesh,
   MeshBuilder,
+  PBRMaterial,
   Quaternion,
   Scene,
   StandardMaterial,
@@ -28,10 +29,11 @@ export class EnvironmentProps {
     rockTex.vScale = 2
     const rockMat = new StandardMaterial('islandRockMat', scene)
     rockMat.diffuseTexture = rockTex
-    // Cool stone-grey tone so boulders stand out cleanly on warm brown soil
-    rockMat.diffuseColor = new Color3(0.64, 0.65, 0.66)
-    rockMat.emissiveColor = new Color3(0.11, 0.11, 0.12)
+    // Clean natural grey-brown stone tone (no green tint)
+    rockMat.diffuseColor = new Color3(0.62, 0.6, 0.58)
+    rockMat.emissiveColor = new Color3(0.11, 0.105, 0.1)
     rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    rockMat.backFaceCulling = false
 
     const sandbagTex = new Texture('/assets/textures/sand.jpg', scene)
     sandbagTex.uScale = 2
@@ -48,14 +50,21 @@ export class EnvironmentProps {
     barrelMat.specularColor = new Color3(0.18, 0.18, 0.18)
 
     this.rocksMesh = this.buildIslandRocks(scene)
+    this.rocksMesh.name = 'islandCoverRocks'
     this.rocksMesh.material = rockMat
+    this.rocksMesh.isPickable = true
+    this.rocksMesh.checkCollisions = true
 
     const props = this.buildSmallTacticalObjects(scene)
     this.sandbagsMesh = props.sandbags
     this.sandbagsMesh.material = sandbagMat
+    this.sandbagsMesh.isPickable = true
+    this.sandbagsMesh.checkCollisions = true
 
     this.barrelsMesh = props.barrels
     this.barrelsMesh.material = barrelMat
+    this.barrelsMesh.isPickable = true
+    this.barrelsMesh.checkCollisions = true
 
     void this.loadGlbProps(scene)
   }
@@ -76,7 +85,7 @@ export class EnvironmentProps {
       targetHeight: number
       foliage?: boolean
     }> = [
-      // Large Cover Boulders (rock_1.glb)
+      // Large Cover Boulders (rock_1.glb) - recolored to natural stone grey
       { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 5.5 },
       { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 7.5 },
       { file: 'rock_1.glb', x: 242, z: 22, rotY: 0.9, targetHeight: 6.5 },
@@ -84,7 +93,7 @@ export class EnvironmentProps {
       { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 5.2 },
       { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 7.0 },
 
-      // Cover Rocks (rock_2.glb)
+      // Cover Rocks (rock_2.glb) - recolored to natural stone grey
       { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 5.0 },
       { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 6.5 },
       { file: 'rock_2.glb', x: 242, z: -22, rotY: 1.4, targetHeight: 5.5 },
@@ -114,7 +123,7 @@ export class EnvironmentProps {
     ]
 
     await Promise.all(
-      placements.map((p) => {
+      placements.map(async (p) => {
         const h0 = this.getHeightAt(p.x, p.z)
         const h1 = this.getHeightAt(p.x + 1.5, p.z)
         const h2 = this.getHeightAt(p.x - 1.5, p.z)
@@ -124,7 +133,7 @@ export class EnvironmentProps {
         const sink = p.foliage ? 0.35 : Math.min(1.2, p.targetHeight * 0.24)
         const gy = minGround - sink
 
-        return assets.placeModel(
+        const wrapper = await assets.placeModel(
           folder,
           p.file,
           new Vector3(p.x, gy, p.z),
@@ -135,11 +144,32 @@ export class EnvironmentProps {
             useAlphaTestForFoliage: p.foliage === true,
           },
         )
+
+        if (wrapper && p.file.startsWith('rock_')) {
+          // Replace green moss tint with clean grey-brown stone & enable solid collisions
+          for (const m of wrapper.getChildMeshes(false)) {
+            m.name = `glbRock_${m.name}`
+            m.isPickable = true
+            m.checkCollisions = true
+            if (m.material) {
+              m.material.backFaceCulling = false
+              if (m.material instanceof StandardMaterial) {
+                m.material.diffuseTexture = null
+                m.material.diffuseColor = new Color3(0.56, 0.53, 0.49)
+                m.material.emissiveColor = new Color3(0.09, 0.085, 0.08)
+                m.material.specularColor = new Color3(0.08, 0.08, 0.08)
+              } else if (m.material instanceof PBRMaterial) {
+                m.material.albedoTexture = null
+                m.material.albedoColor = new Color3(0.56, 0.53, 0.49)
+              }
+            }
+          }
+        }
       }),
     )
-  }
+      }
 
-  private createOrganicBoulder(scene: Scene, seed: number): Mesh {
+    private createOrganicBoulder(scene: Scene, seed: number): Mesh {
     const rock = MeshBuilder.CreatePolyhedron(
       `rockTemplate_${seed}`,
       { type: 2, size: 1.0 },
@@ -179,84 +209,84 @@ export class EnvironmentProps {
       return (s % 10000) / 10000
     }
 
-    // 520 cover boulders focused across playable open grounds (every 8th = huge Squad Cover Rock)
+    // Guaranteed 44m jittered grid across EVERY open field so NO ground is ever empty
+    // Every 5th boulder = Giant Squad-Cover Rock Formation (4-player squad cover)
+    const cellSize = 44
     let placed = 0
-    let attempts = 0
-    while (placed < 520 && attempts < 6000) {
-      attempts++
-      // Concentrate 80% inside [-420, 420] playable battleground so open fields have rich cover
-      const span = rand() < 0.8 ? 840 : 1040
-      const x = (rand() - 0.5) * span
-      const z = (rand() - 0.5) * span
+    for (let gx = -440; gx <= 440; gx += cellSize) {
+      for (let gz = -440; gz <= 440; gz += cellSize) {
+        const x = gx + (rand() - 0.5) * (cellSize * 0.68)
+        const z = gz + (rand() - 0.5) * (cellSize * 0.68)
 
-      if (Math.hypot(x, z) < 52) continue
-      if (Math.hypot(x + 265, z + 305) < 84) continue
-      if (x > 346 && x < 468 && Math.abs(z) < 84) continue
-      if (Math.abs(x) < 70 && z > 338 && z < 428) continue
-      if (Math.abs(z) < 18 || Math.abs(x) < 18 || Math.abs(z - 260) < 18) continue
+        if (Math.hypot(x, z) > 495) continue
+        if (Math.hypot(x, z) < 54) continue
+        if (Math.hypot(x + 265, z + 305) < 84) continue
+        if (x > 346 && x < 468 && Math.abs(z) < 84) continue
+        if (Math.abs(x) < 70 && z > 338 && z < 428) continue
+        if (Math.abs(z) < 18 || Math.abs(x) < 18 || Math.abs(z - 260) < 18) continue
 
-      const riverX = getRiverCenterX(z)
-      if (Math.abs(x - riverX) < 32) continue
+        const riverX = getRiverCenterX(z)
+        if (Math.abs(x - riverX) < 34) continue
 
-      const y = this.getHeightAt(x, z)
-      if (y < 1.1) continue
+        const y = this.getHeightAt(x, z)
+        if (y < 1.1) continue
 
-      const tmpl = templates[placed % templates.length]
-      if (!tmpl) continue
+        const tmpl = templates[placed % templates.length]
+        if (!tmpl) continue
 
-      const rotY = rand() * Math.PI * 2
-      const isSquadRock = placed % 8 === 0
+        const rotY = rand() * Math.PI * 2
+        const isSquadRock = placed % 5 === 0
 
-      if (isSquadRock) {
-        // Giant 2-rock formation (12-18m wide, 4-5.5m tall) so a full 4-player squad can take cover
-        const sx = 6.2 + rand() * 3.0
-        const sy = 4.2 + rand() * 1.8
-        const sz = 4.0 + rand() * 2.0
+        if (isSquadRock) {
+          // Huge 2-rock formation (13-19m wide, 4.2-5.8m tall) for full squad fights
+          const sx = 6.6 + rand() * 3.0
+          const sy = 4.4 + rand() * 1.6
+          const sz = 4.2 + rand() * 2.0
 
-        const mainRock = tmpl.clone(`squadRockMain_${placed}`)
-        mainRock.bakeTransformIntoVertices(
-          Matrix.Compose(
-            new Vector3(sx, sy, sz),
-            Quaternion.FromEulerAngles(rand() * 0.18, rotY, rand() * 0.18),
-            new Vector3(x, y + sy * 0.1 - 0.75, z),
-          ),
-        )
-        rockParts.push(mainRock)
+          const mainRock = tmpl.clone(`squadRockMain_${placed}`)
+          mainRock.bakeTransformIntoVertices(
+            Matrix.Compose(
+              new Vector3(sx, sy, sz),
+              Quaternion.FromEulerAngles(rand() * 0.16, rotY, rand() * 0.16),
+              new Vector3(x, y + sy * 0.1 - 0.8, z),
+            ),
+          )
+          rockParts.push(mainRock)
 
-        // Side shoulder boulder for angled squad cover
-        const sideTmpl = templates[(placed + 1) % templates.length] ?? tmpl
-        const ox = Math.cos(rotY) * (sx * 0.65)
-        const oz = -Math.sin(rotY) * (sx * 0.65)
-        const sideY = this.getHeightAt(x + ox, z + oz)
-        const sideSy = 2.8 + rand() * 1.2
-        const sideRock = sideTmpl.clone(`squadRockSide_${placed}`)
-        sideRock.bakeTransformIntoVertices(
-          Matrix.Compose(
-            new Vector3(3.8 + rand() * 1.6, sideSy, 3.2 + rand() * 1.4),
-            Quaternion.FromEulerAngles(rand() * 0.2, rotY + 0.8, rand() * 0.2),
-            new Vector3(x + ox, sideY + sideSy * 0.1 - 0.6, z + oz),
-          ),
-        )
-        rockParts.push(sideRock)
-      } else {
-        // Normal solo/duo cover boulder (4-7m wide, 1.8-3.0m tall)
-        const baseScale = y > 16 ? 2.5 + rand() * 2.2 : 2.0 + rand() * 1.8
-        const sx = baseScale * (0.95 + rand() * 0.45)
-        const sy = baseScale * (0.78 + rand() * 0.35)
-        const sz = baseScale * (0.95 + rand() * 0.45)
+          const sideTmpl = templates[(placed + 1) % templates.length] ?? tmpl
+          const ox = Math.cos(rotY) * (sx * 0.62)
+          const oz = -Math.sin(rotY) * (sx * 0.62)
+          const sideY = this.getHeightAt(x + ox, z + oz)
+          const sideSy = 3.0 + rand() * 1.3
+          const sideRock = sideTmpl.clone(`squadRockSide_${placed}`)
+          sideRock.bakeTransformIntoVertices(
+            Matrix.Compose(
+              new Vector3(4.0 + rand() * 1.6, sideSy, 3.4 + rand() * 1.4),
+              Quaternion.FromEulerAngles(rand() * 0.18, rotY + 0.75, rand() * 0.18),
+              new Vector3(x + ox, sideY + sideSy * 0.1 - 0.65, z + oz),
+            ),
+          )
+          rockParts.push(sideRock)
+        } else {
+          // Large solo/duo cover boulder (5-8m wide, 2.2-3.4m tall)
+          const baseScale = y > 16 ? 2.8 + rand() * 2.0 : 2.4 + rand() * 1.6
+          const sx = baseScale * (0.95 + rand() * 0.45)
+          const sy = baseScale * (0.82 + rand() * 0.34)
+          const sz = baseScale * (0.95 + rand() * 0.45)
 
-        const clone = tmpl.clone(`islandRock_${placed}`)
-        clone.bakeTransformIntoVertices(
-          Matrix.Compose(
-            new Vector3(sx, sy, sz),
-            Quaternion.FromEulerAngles(rand() * 0.25, rotY, rand() * 0.25),
-            new Vector3(x, y + sy * 0.12 - 0.45, z),
-          ),
-        )
-        rockParts.push(clone)
+          const clone = tmpl.clone(`islandRock_${placed}`)
+          clone.bakeTransformIntoVertices(
+            Matrix.Compose(
+              new Vector3(sx, sy, sz),
+              Quaternion.FromEulerAngles(rand() * 0.22, rotY, rand() * 0.22),
+              new Vector3(x, y + sy * 0.12 - 0.5, z),
+            ),
+          )
+          rockParts.push(clone)
+        }
+
+        placed++
       }
-
-      placed++
     }
 
     for (const t of templates) {
@@ -361,4 +391,5 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-                                       }
+                             }
+        
