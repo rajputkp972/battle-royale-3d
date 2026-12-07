@@ -2,324 +2,225 @@ import {
   Color3,
   DynamicTexture,
   Mesh,
-  MeshBuilder,
-  Observer,
   Scene,
   StandardMaterial,
   Texture,
   VertexData,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
+import { getRiverCenterX } from '../terrain/TerrainSystem'
 
+/** Water surface height for the deep carved river channel. */
+export const RIVER_WATER_Y = 0.15
+
+/**
+ * Realistic flowing river + surrounding island ocean.
+ * No floating sand-bank mesh — river water sits cleanly inside the carved terrain channel.
+ */
 export class WaterSystem {
-  private readonly scene: Scene
-  private readonly getHeightAt: (x: number, z: number) => number
-  private readonly oceanMesh: Mesh
   private readonly riverMesh: Mesh
-  private readonly riverBankMesh: Mesh
-  private readonly oceanMat: StandardMaterial
+  private readonly oceanMesh: Mesh
   private readonly riverMat: StandardMaterial
+  private readonly oceanMat: StandardMaterial
+  private readonly waterTex: DynamicTexture
   private readonly oceanTex: DynamicTexture
-  private readonly riverTex: DynamicTexture
-  private animObserver: Observer<Scene> | null = null
-  private animateWaves = true
 
-  constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
-    this.scene = scene
-    this.getHeightAt = getHeightAt
+  constructor(scene: Scene, _getHeightAt: (x: number, z: number) => number) {
+    this.waterTex = this.createWaterTexture(scene, 'riverWaterDynTex', false)
+    this.oceanTex = this.createWaterTexture(scene, 'oceanWaterDynTex', true)
 
-    this.oceanTex = this.createOceanWaterTexture(scene)
-    this.riverTex = this.createRiverWaterTexture(scene)
-    const sandTex = new Texture('/assets/textures/sand.jpg', scene)
-
-    this.oceanMat = new StandardMaterial('islandOceanMat', scene)
-    this.oceanMat.diffuseTexture = this.oceanTex
-    this.oceanMat.diffuseColor = new Color3(0.75, 0.92, 1.0)
-    this.oceanMat.emissiveColor = new Color3(0.06, 0.24, 0.38)
-    this.oceanMat.specularColor = new Color3(0.42, 0.5, 0.56)
-    this.oceanMat.specularPower = 44
-    this.oceanMat.alpha = 0.9
-    this.oceanMat.backFaceCulling = false
-    this.oceanMat.zOffset = 2
-
-    this.riverMat = new StandardMaterial('islandRiverMat', scene)
-    this.riverMat.diffuseTexture = this.riverTex
-    this.riverMat.diffuseColor = new Color3(0.85, 0.96, 1.0)
-    this.riverMat.emissiveColor = new Color3(0.08, 0.28, 0.42)
-    this.riverMat.specularColor = new Color3(0.5, 0.58, 0.64)
-    this.riverMat.specularPower = 36
-    this.riverMat.alpha = 0.88
+    this.riverMat = new StandardMaterial('realisticRiverMat', scene)
+    this.riverMat.diffuseTexture = this.waterTex
+    this.riverMat.diffuseColor = new Color3(0.88, 0.96, 1.0)
+    this.riverMat.emissiveColor = new Color3(0.05, 0.14, 0.18)
+    this.riverMat.specularColor = new Color3(0.45, 0.55, 0.6)
+    this.riverMat.specularPower = 64
+    this.riverMat.alpha = 0.9
     this.riverMat.backFaceCulling = false
-    this.riverMat.zOffset = -1
 
-    const bankMat = new StandardMaterial('riverSandyBankMat', scene)
-    bankMat.diffuseTexture = sandTex
-    bankMat.diffuseColor = new Color3(1.0, 0.96, 0.88)
-    bankMat.emissiveColor = new Color3(0.16, 0.14, 0.1)
-    bankMat.specularColor = new Color3(0.05, 0.05, 0.04)
-    bankMat.backFaceCulling = false
-    bankMat.zOffset = -1
+    this.oceanMat = new StandardMaterial('realisticOceanMat', scene)
+    this.oceanMat.diffuseTexture = this.oceanTex
+    this.oceanMat.diffuseColor = new Color3(0.8, 0.92, 1.0)
+    this.oceanMat.emissiveColor = new Color3(0.04, 0.12, 0.18)
+    this.oceanMat.specularColor = new Color3(0.5, 0.6, 0.68)
+    this.oceanMat.specularPower = 72
+    this.oceanMat.alpha = 0.94
+    this.oceanMat.backFaceCulling = false
 
-    this.oceanMesh = MeshBuilder.CreateGround(
-      'islandOcean',
-      { width: 2800, height: 2800, subdivisions: 12 },
-      scene,
-    )
-    // Lower ocean level so inland valleys stay dry while coastline stays surrounded by sea
-    this.oceanMesh.position.y = -0.45
-    this.oceanMesh.material = this.oceanMat
-    this.oceanMesh.isPickable = false
-
-    const built = this.buildRiverAndBanks(scene)
-    this.riverMesh = built.water
+    this.riverMesh = this.buildRiverSurface(scene)
     this.riverMesh.material = this.riverMat
     this.riverMesh.isPickable = false
 
-    this.riverBankMesh = built.banks
-    this.riverBankMesh.material = bankMat
-    this.riverBankMesh.isPickable = false
+    this.oceanMesh = this.buildOceanRing(scene)
+    this.oceanMesh.material = this.oceanMat
+    this.oceanMesh.isPickable = false
 
-    this.startFlowAnimation()
+    // Smooth flowing river current + gentle ocean drift
+    scene.onBeforeRenderObservable.add(() => {
+      const dt = Math.min(scene.getEngine().getDeltaTime() / 1000, 0.05)
+      this.waterTex.vOffset -= dt * 0.18
+      this.waterTex.uOffset += Math.sin(performance.now() * 0.0008) * dt * 0.015
+      this.oceanTex.uOffset += dt * 0.018
+      this.oceanTex.vOffset += dt * 0.012
+    })
   }
 
   setQuality(quality: GraphicsQuality): void {
     const q = quality.toLowerCase()
-    if (q === 'low') {
-      this.animateWaves = false
-      this.riverMat.alpha = 0.94
-      this.oceanMat.alpha = 0.95
-      this.riverMat.specularColor = new Color3(0.12, 0.14, 0.16)
-      this.oceanMat.specularColor = new Color3(0.12, 0.14, 0.16)
-    } else if (q === 'medium') {
-      this.animateWaves = true
-      this.riverMat.alpha = 0.88
-      this.oceanMat.alpha = 0.9
-      this.riverMat.specularColor = new Color3(0.35, 0.42, 0.48)
-      this.oceanMat.specularColor = new Color3(0.32, 0.38, 0.44)
-    } else {
-      this.animateWaves = true
-      this.riverMat.alpha = 0.85
-      this.oceanMat.alpha = 0.88
-      this.riverMat.specularColor = new Color3(0.52, 0.6, 0.66)
-      this.oceanMat.specularColor = new Color3(0.45, 0.52, 0.58)
-    }
-  }
-
-  private buildRiverAndBanks(scene: Scene): { water: Mesh; banks: Mesh } {
-    const segments = 150
-    const zStart = -630
-    const zEnd = 630
-    const bridgeZs = [0, 260]
-
-    const rawHeights: number[] = []
-    const centerXs: number[] = []
-    const halfWidths: number[] = []
-
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments
-      const z = zStart + (zEnd - zStart) * t
-      const centerX = 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
-      const halfWidth = 18 + Math.sin(z * 0.014) * 3.5
-
-      let maxBedY = 0.35
-      for (let s = -4; s <= 4; s++) {
-        const sampleX = centerX + (s / 4) * (halfWidth * 0.9)
-        const h = this.getHeightAt(sampleX, z)
-        if (h > maxBedY) maxBedY = h
-      }
-
-      centerXs.push(centerX)
-      halfWidths.push(halfWidth)
-      rawHeights.push(maxBedY + 0.65)
-    }
-
-    const smooth1: number[] = []
-    for (let i = 0; i <= segments; i++) {
-      const h0 = rawHeights[Math.max(0, i - 1)] ?? 0.8
-      const h1 = rawHeights[i] ?? 0.8
-      const h2 = rawHeights[Math.min(segments, i + 1)] ?? 0.8
-      smooth1.push(Math.max(h1, (h0 + h1 + h2) / 3))
-    }
-    const smoothHeights: number[] = []
-    for (let i = 0; i <= segments; i++) {
-      const h0 = smooth1[Math.max(0, i - 1)] ?? 0.8
-      const h1 = smooth1[i] ?? 0.8
-      const h2 = smooth1[Math.min(segments, i + 1)] ?? 0.8
-      smoothHeights.push(Math.max(h1, (h0 + h1 + h2) / 3))
-    }
-
-    const wPos: number[] = []
-    const wUvs: number[] = []
-    const wIdx: number[] = []
-
-    const bPos: number[] = []
-    const bUvs: number[] = []
-    const bIdx: number[] = []
-
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments
-      const z = zStart + (zEnd - zStart) * t
-      const centerX = centerXs[i] ?? 290
-      const halfWidth = halfWidths[i] ?? 18
-      const waterY = smoothHeights[i] ?? 0.8
-
-      const waterL = centerX - halfWidth
-      const waterR = centerX + halfWidth
-
-      wPos.push(waterL, waterY, z)
-      wPos.push(waterR, waterY, z)
-      wUvs.push(0, t * 22)
-      wUvs.push(1, t * 22)
-
-      let nearBridge = false
-      for (let b = 0; b < bridgeZs.length; b++) {
-        const bz = bridgeZs[b] ?? 0
-        if (Math.abs(z - bz) < 16) {
-          nearBridge = true
-          break
-        }
-      }
-
-      const bankLift = nearBridge ? 0.04 : 0.25
-      const outerL = waterL - 9.5
-      const innerL = waterL + 1.5
-      const innerR = waterR - 1.5
-      const outerR = waterR + 9.5
-
-      const outerLY = nearBridge
-        ? waterY + 0.05
-        : Math.max(waterY + bankLift, this.getHeightAt(outerL, z) + 0.18)
-      const outerRY = nearBridge
-        ? waterY + 0.05
-        : Math.max(waterY + bankLift, this.getHeightAt(outerR, z) + 0.18)
-
-      bPos.push(outerL, outerLY, z)
-      bPos.push(innerL, waterY - 0.16, z)
-      bPos.push(innerR, waterY - 0.16, z)
-      bPos.push(outerR, outerRY, z)
-
-      bUvs.push(0, t * 55)
-      bUvs.push(0.6, t * 55)
-      bUvs.push(1.2, t * 55)
-      bUvs.push(1.8, t * 55)
-
-      if (i < segments) {
-        const wRow0 = i * 2
-        const wRow1 = (i + 1) * 2
-        wIdx.push(wRow0, wRow1, wRow0 + 1)
-        wIdx.push(wRow0 + 1, wRow1, wRow1 + 1)
-
-        const bRow0 = i * 4
-        const bRow1 = (i + 1) * 4
-        for (let col = 0; col < 3; col++) {
-          bIdx.push(bRow0 + col, bRow1 + col, bRow0 + col + 1)
-          bIdx.push(bRow0 + col + 1, bRow1 + col, bRow1 + col + 1)
-        }
-      }
-    }
-
-    const wNorm: number[] = []
-    VertexData.ComputeNormals(wPos, wIdx, wNorm)
-    const wVd = new VertexData()
-    wVd.positions = wPos
-    wVd.indices = wIdx
-    wVd.normals = wNorm
-    wVd.uvs = wUvs
-    const waterMesh = new Mesh('eastValleyRiver', scene)
-    wVd.applyToMesh(waterMesh)
-
-    const bNorm: number[] = []
-    VertexData.ComputeNormals(bPos, bIdx, bNorm)
-    const bVd = new VertexData()
-    bVd.positions = bPos
-    bVd.indices = bIdx
-    bVd.normals = bNorm
-    bVd.uvs = bUvs
-    const bankMesh = new Mesh('eastValleyRiverBanks', scene)
-    bVd.applyToMesh(bankMesh)
-
-    return { water: waterMesh, banks: bankMesh }
-  }
-
-  private startFlowAnimation(): void {
-    this.animObserver = this.scene.onBeforeRenderObservable.add(() => {
-      if (!this.animateWaves) return
-      const dt = this.scene.getEngine().getDeltaTime() * 0.001
-      this.riverTex.vOffset -= dt * 0.24
-      this.oceanTex.uOffset += dt * 0.02
-      this.oceanTex.vOffset -= dt * 0.02
-    })
-  }
-
-  private createOceanWaterTexture(scene: Scene): DynamicTexture {
-    const tex = new DynamicTexture('oceanRippleTex', { width: 256, height: 256 }, scene, true)
-    const ctx = tex.getContext()
-    ctx.fillStyle = '#156a94'
-    ctx.fillRect(0, 0, 256, 256)
-
-    for (let y = 0; y < 256; y += 16) {
-      ctx.strokeStyle =
-        y % 32 === 0 ? 'rgba(180, 235, 255, 0.24)' : 'rgba(8, 48, 74, 0.28)'
-      ctx.lineWidth = 2.5
-      ctx.beginPath()
-      for (let x = 0; x <= 256; x += 16) {
-        const waveY = y + Math.sin((x / 256) * Math.PI * 2 + y * 0.08) * 4
-        if (x === 0) ctx.moveTo(x, waveY)
-        else ctx.lineTo(x, waveY)
-      }
-      ctx.stroke()
-    }
-
-    tex.uScale = 24
-    tex.vScale = 24
-    tex.update()
-    return tex
-  }
-
-  private createRiverWaterTexture(scene: Scene): DynamicTexture {
-    const tex = new DynamicTexture('waterRippleTex', { width: 256, height: 256 }, scene, true)
-    const ctx = tex.getContext()
-
-    const grad = ctx.createLinearGradient(0, 0, 256, 0)
-    grad.addColorStop(0.0, '#d8f7ff')
-    grad.addColorStop(0.09, '#57c4e5')
-    grad.addColorStop(0.28, '#1a7fa8')
-    grad.addColorStop(0.5, '#12648a')
-    grad.addColorStop(0.72, '#1a7fa8')
-    grad.addColorStop(0.91, '#57c4e5')
-    grad.addColorStop(1.0, '#d8f7ff')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, 256, 256)
-
-    for (let y = 0; y < 256; y += 12) {
-      ctx.strokeStyle =
-        y % 24 === 0 ? 'rgba(235, 252, 255, 0.45)' : 'rgba(10, 58, 86, 0.32)'
-      ctx.lineWidth = 2.5
-      ctx.beginPath()
-      for (let x = 0; x <= 256; x += 16) {
-        const waveY = y + Math.sin((x / 256) * Math.PI * 4 + y * 0.14) * 3.5
-        if (x === 0) ctx.moveTo(x, waveY)
-        else ctx.lineTo(x, waveY)
-      }
-      ctx.stroke()
-    }
-
-    tex.update()
-    return tex
+    const aniso = q === 'low' ? 1 : q === 'medium' ? 4 : 8
+    this.waterTex.anisotropicFilteringLevel = aniso
+    this.oceanTex.anisotropicFilteringLevel = aniso
+    this.riverMat.specularColor =
+      q === 'low' ? new Color3(0.25, 0.32, 0.36) : new Color3(0.48, 0.58, 0.64)
   }
 
   dispose(): void {
-    if (this.animObserver) {
-      this.scene.onBeforeRenderObservable.remove(this.animObserver)
-      this.animObserver = null
-    }
-    this.oceanMesh.dispose()
     this.riverMesh.dispose()
-    this.riverBankMesh.dispose()
-    this.oceanMat.dispose()
+    this.oceanMesh.dispose()
     this.riverMat.dispose()
+    this.oceanMat.dispose()
+    this.waterTex.dispose()
     this.oceanTex.dispose()
-    this.riverTex.dispose()
   }
+
+  /** Builds a level water ribbon tucked cleanly inside the carved riverbanks. */
+  private buildRiverSurface(scene: Scene): Mesh {
+    const zMin = -485
+    const zMax = 485
+    const segments = 96
+    const halfWidth = 22
+
+    const positions: number[] = []
+    const normals: number[] = []
+    const uvs: number[] = []
+    const indices: number[] = []
+
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments
+      const z = zMin + (zMax - zMin) * t
+      const cx = getRiverCenterX(z)
+
+      positions.push(cx - halfWidth, RIVER_WATER_Y, z)
+      positions.push(cx + halfWidth, RIVER_WATER_Y, z)
+
+      normals.push(0, 1, 0, 0, 1, 0)
+
+      const v = (z - zMin) / 28
+      uvs.push(0, v)
+      uvs.push(1.6, v)
+
+      if (i < segments) {
+        const row0 = i * 2
+        const row1 = (i + 1) * 2
+        indices.push(row0, row1, row0 + 1)
+        indices.push(row0 + 1, row1, row1 + 1)
       }
-        
+    }
+
+    const vd = new VertexData()
+    vd.positions = positions
+    vd.normals = normals
+    vd.uvs = uvs
+    vd.indices = indices
+
+    const mesh = new Mesh('riverWaterSurface', scene)
+    vd.applyToMesh(mesh)
+    return mesh
+  }
+
+  /** Builds a surrounding ocean ring starting near the coast so it never overlaps inland terrain. */
+  private buildOceanRing(scene: Scene): Mesh {
+    const innerR = 480
+    const outerR = 1650
+    const radialSegs = 72
+    const y = RIVER_WATER_Y - 0.02
+
+    const positions: number[] = []
+    const normals: number[] = []
+    const uvs: number[] = []
+    const indices: number[] = []
+
+    for (let i = 0; i <= radialSegs; i++) {
+      const ang = (i / radialSegs) * Math.PI * 2
+      const cos = Math.cos(ang)
+      const sin = Math.sin(ang)
+
+      const ix = cos * innerR
+      const iz = sin * innerR
+      const ox = cos * outerR
+      const oz = sin * outerR
+
+      positions.push(ix, y, iz)
+      positions.push(ox, y, oz)
+
+      normals.push(0, 1, 0, 0, 1, 0)
+
+      uvs.push(ix / 90, iz / 90)
+      uvs.push(ox / 90, oz / 90)
+
+      if (i < radialSegs) {
+        const row0 = i * 2
+        const row1 = (i + 1) * 2
+        indices.push(row0, row0 + 1, row1)
+        indices.push(row0 + 1, row1 + 1, row1)
+      }
+    }
+
+    const vd = new VertexData()
+    vd.positions = positions
+    vd.normals = normals
+    vd.uvs = uvs
+    vd.indices = indices
+
+    const mesh = new Mesh('islandOceanRing', scene)
+    vd.applyToMesh(mesh)
+    return mesh
+  }
+
+  /** Procedural teal-blue ripple texture for realistic water without external files. */
+  private createWaterTexture(
+    scene: Scene,
+    name: string,
+    deepOcean: boolean,
+  ): DynamicTexture {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true)
+    const ctx = tex.getContext()
+
+    ctx.fillStyle = deepOcean ? '#124c66' : '#1b6378'
+    ctx.fillRect(0, 0, 256, 256)
+
+    // Soft layered water currents and light ripples
+    let seed = deepOcean ? 54321 : 12345
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 4294967296
+    }
+
+    for (let i = 0; i < 180; i++) {
+      const x = rand() * 256
+      const y = rand() * 256
+      const w = 18 + rand() * 44
+      const h = 3 + rand() * 7
+      const pick = rand()
+      if (pick < 0.45) {
+        ctx.fillStyle = deepOcean
+          ? 'rgba(10, 56, 78, 0.35)'
+          : 'rgba(16, 74, 92, 0.35)'
+      } else if (pick < 0.85) {
+        ctx.fillStyle = deepOcean
+          ? 'rgba(34, 118, 148, 0.32)'
+          : 'rgba(44, 138, 162, 0.34)'
+      } else {
+        ctx.fillStyle = 'rgba(180, 232, 245, 0.22)'
+      }
+      ctx.beginPath()
+      ctx.ellipse(x, y, w * 0.5, h * 0.5, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    tex.wrapU = Texture.WRAP_ADDRESSMODE
+    tex.wrapV = Texture.WRAP_ADDRESSMODE
+    tex.update()
+    return tex
+  }
+                 }
