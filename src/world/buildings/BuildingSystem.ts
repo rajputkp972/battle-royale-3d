@@ -91,14 +91,12 @@ export class BuildingSystem {
     woodMat.emissiveColor = new Color3(0.18, 0.14, 0.1)
     woodMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
-    // Railway / Free Fire style heavy steel fence posts & pipes
     const ironFenceMat = new StandardMaterial('ironFenceMat', scene)
     ironFenceMat.diffuseColor = new Color3(0.24, 0.27, 0.3)
     ironFenceMat.emissiveColor = new Color3(0.06, 0.065, 0.075)
     ironFenceMat.specularColor = new Color3(0.45, 0.48, 0.54)
     ironFenceMat.specularPower = 36
 
-    // See-through diamond chain-link wire mesh (enemy visible, player & bullets blocked)
     const chainTex = this.createChainLinkTexture(scene)
     const ironChainMat = new StandardMaterial('ironChainLinkMat', scene)
     ironChainMat.diffuseTexture = chainTex
@@ -163,12 +161,14 @@ export class BuildingSystem {
 
     this.ironFenceMesh =
       Mesh.MergeMeshes(ironFenceParts, true, true) ?? (ironFenceParts[0] as Mesh)
+    this.ironFenceMesh.name = 'ironFenceFrame'
     this.ironFenceMesh.material = ironFenceMat
     this.ironFenceMesh.isPickable = true
     this.ironFenceMesh.checkCollisions = true
 
     this.ironChainMesh =
       Mesh.MergeMeshes(ironChainParts, true, true) ?? (ironChainParts[0] as Mesh)
+    this.ironChainMesh.name = 'ironChainPanel'
     this.ironChainMesh.material = ironChainMat
     this.ironChainMesh.isPickable = true
     this.ironChainMesh.checkCollisions = true
@@ -238,7 +238,6 @@ export class BuildingSystem {
     )
   }
 
-  /** Makes GLB walls double-sided & solid so walls never vanish from inside. */
   private prepareGlbBuilding(wrapper: TransformNode, openDoors: boolean): void {
     const meshes = wrapper.getChildMeshes(false)
     for (const m of meshes) {
@@ -263,14 +262,12 @@ export class BuildingSystem {
     }
   }
 
-  /** Procedural diamond chain-link wire mesh (railway / Free Fire jaali). */
   private createChainLinkTexture(scene: Scene): DynamicTexture {
     const tex = new DynamicTexture('chainLinkWireTex', { width: 256, height: 256 }, scene, true)
     const ctx = tex.getContext()
     ctx.clearRect(0, 0, 256, 256)
 
     const step = 32
-    // Dark steel shadow wire
     ctx.strokeStyle = 'rgba(34, 38, 44, 0.98)'
     ctx.lineWidth = 4.5
     for (let i = -256; i <= 512; i += step) {
@@ -285,7 +282,6 @@ export class BuildingSystem {
       ctx.stroke()
     }
 
-    // Metallic silver highlight along wire strands
     ctx.strokeStyle = 'rgba(170, 178, 188, 0.92)'
     ctx.lineWidth = 1.6
     for (let i = -256; i <= 512; i += step) {
@@ -309,11 +305,6 @@ export class BuildingSystem {
     return tex
   }
 
-  /**
-   * Builds a Free Fire / Railway Station chain-link boundary fence:
-   * solid steel posts + bottom curb + top/mid rails + angled top arm +
-   * continuous solid-collider diamond wire mesh (enemy visible, player & bullets blocked).
-   */
   private addIronFence(
     scene: Scene,
     frameParts: Mesh[],
@@ -336,7 +327,6 @@ export class BuildingSystem {
     const addPost = (px: number, pz: number): void => {
       const gy = this.getHeightAt(px, pz)
       const bury = 0.75
-      // Main vertical steel post
       this.addWorldBox(
         scene,
         frameParts,
@@ -347,7 +337,6 @@ export class BuildingSystem {
         new Vector3(px, gy + (height - bury) * 0.5, pz),
         rotY,
       )
-      // Angled top security bracket (railway / military style)
       this.addWorldBox(
         scene,
         frameParts,
@@ -375,7 +364,6 @@ export class BuildingSystem {
 
       addPost(ax, az)
 
-      // Bottom solid curb (stops ground gaps on slopes)
       this.addWorldBox(
         scene,
         frameParts,
@@ -386,8 +374,6 @@ export class BuildingSystem {
         new Vector3(mx, midY + 0.04, mz),
         rotY,
       )
-
-      // Mid & top horizontal steel pipes
       this.addWorldBox(
         scene,
         frameParts,
@@ -409,7 +395,6 @@ export class BuildingSystem {
         rotY,
       )
 
-      // Continuous chain-link jaali panel (blocks movement & bullets, keeps enemy visible)
       const panelH = height - 0.18
       this.addWorldBox(
         scene,
@@ -424,8 +409,13 @@ export class BuildingSystem {
     }
 
     addPost(x2, z2)
-  }
-    private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
+      }
+
+  /**
+   * Builds gap-free wooden stairs + raised sniper floor inside the watchtower
+   * so side walls sit at waist height (easy shooting over walls, zero falling).
+   */
+  private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
     const gy = this.getHeightAt(wt.x, wt.z)
     const empty: Mesh[] = []
     const ctx: BuildContext = {
@@ -438,13 +428,15 @@ export class BuildingSystem {
       rotY: wt.rotY,
     }
 
-    const platformY = wt.targetHeight * 0.59
+    const basePlatformY = wt.targetHeight * 0.59
+    // Raise interior floor by +0.62m so watchtower side walls are waist-high for shooting
+    const sniperFloorY = basePlatformY + 0.62
     const halfTower = wt.targetHeight * 0.18
-    const sx1 = -halfTower - 1.85
-    const sx2 = -halfTower - 0.1
-    const zStart = -6.8
-    const zEnd = 1.6
-    const steps = 24
+    const sx1 = -halfTower - 2.0
+    const sx2 = -halfTower - 0.05
+    const zStart = -7.2
+    const zEnd = 0.9
+    const steps = 26
 
     const cos = Math.cos(wt.rotY)
     const sin = Math.sin(wt.rotY)
@@ -453,50 +445,67 @@ export class BuildingSystem {
     const startWorldZ = wt.z - stairMidX * sin + zStart * cos
     const startLocalGroundY = Math.min(0, this.getHeightAt(startWorldX, startWorldZ) - gy)
 
+    // Wide overlapping steps right up to sniperFloorY
     for (let i = 0; i < steps; i++) {
       const t0 = i / steps
       const t1 = (i + 1) / steps
       const za = zStart + (zEnd - zStart) * t0
       const zb = zStart + (zEnd - zStart) * t1
-      const z1 = Math.min(za, zb) - 0.04
-      const z2 = Math.max(za, zb) + 0.04
-      const sy2 = startLocalGroundY + (platformY - startLocalGroundY) * t1
-      const sy1 = i === 0 ? startLocalGroundY - 0.8 : Math.max(startLocalGroundY - 0.5, sy2 - 0.36)
+      const z1 = Math.min(za, zb) - 0.05
+      const z2 = Math.max(za, zb) + 0.08
+      const sy2 = startLocalGroundY + (sniperFloorY - startLocalGroundY) * t1
+      const sy1 = i === 0 ? startLocalGroundY - 0.8 : Math.max(startLocalGroundY - 0.5, sy2 - 0.42)
       this.addLocalBox(ctx, wood, sx1, sy1, z1, sx2, sy2, z2)
 
       if (i % 4 === 0 || i === steps - 1) {
-        this.addLocalBox(ctx, wood, sx1, sy2, z1, sx1 + 0.14, sy2 + 1.05, z1 + 0.14)
+        this.addLocalBox(ctx, wood, sx1, sy2, z1, sx1 + 0.14, sy2 + 1.0, z1 + 0.14)
       }
     }
 
+    // Seamless wide top bridge connecting stairs directly into watchtower interior (ZERO gap)
     this.addLocalBox(
       ctx,
       wood,
       sx1 - 0.05,
-      platformY - 0.35,
-      zEnd - 0.1,
-      -halfTower + 0.85,
-      platformY,
-      zEnd + 1.8,
+      basePlatformY - 0.35,
+      zEnd - 0.15,
+      halfTower - 0.15,
+      sniperFloorY,
+      zEnd + 2.1,
     )
-    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY, zEnd + 1.66, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
-    this.addLocalBox(
-      ctx,
-      wood,
-      sx1 - 0.05,
-      platformY + 0.9,
-      zEnd + 1.66,
-      -halfTower + 0.5,
-      platformY + 1.05,
-      zEnd + 1.8,
-    )
-    this.addLocalBox(ctx, wood, sx1 - 0.05, platformY + 0.9, zEnd - 0.1, sx1 + 0.1, platformY + 1.05, zEnd + 1.8)
 
+    // Raised full interior sniper deck inside the watchtower cabin
+    this.addLocalBox(
+      ctx,
+      wood,
+      -halfTower + 0.15,
+      basePlatformY - 0.2,
+      -halfTower + 0.15,
+      halfTower - 0.15,
+      sniperFloorY,
+      halfTower - 0.15,
+    )
+
+    // Protective guard rails around the top stair landing
+    this.addLocalBox(ctx, wood, sx1 - 0.05, sniperFloorY, zEnd + 1.96, sx1 + 0.12, sniperFloorY + 0.95, zEnd + 2.1)
+    this.addLocalBox(
+      ctx,
+      wood,
+      sx1 - 0.05,
+      sniperFloorY + 0.82,
+      zEnd + 1.96,
+      -halfTower + 0.2,
+      sniperFloorY + 0.95,
+      zEnd + 2.1,
+    )
+    this.addLocalBox(ctx, wood, sx1 - 0.05, sniperFloorY + 0.82, zEnd - 0.15, sx1 + 0.12, sniperFloorY + 0.95, zEnd + 2.1)
+
+    // Grounded support posts under the staircase
     const postBottomY = startLocalGroundY - 2.2
-    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd + 1.45, sx1 + 0.25, platformY, zEnd + 1.75)
-    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd - 0.05, sx1 + 0.25, platformY, zEnd + 0.25)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd + 1.75, sx1 + 0.25, sniperFloorY, zEnd + 2.05)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd - 0.05, sx1 + 0.25, sniperFloorY, zEnd + 0.25)
     const midZ = (zStart + zEnd) * 0.5
-    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, midZ - 0.15, sx1 + 0.25, platformY * 0.5, midZ + 0.15)
+    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, midZ - 0.15, sx1 + 0.25, sniperFloorY * 0.5, midZ + 0.15)
   }
 
   private addWorldBox(
@@ -779,9 +788,9 @@ export class BuildingSystem {
       rotY,
       -slope,
     )
-  }
-    
-    private addWalkInContainer(
+      }
+
+  private addWalkInContainer(
     scene: Scene,
     containers: Mesh[],
     x: number,
@@ -848,7 +857,6 @@ export class BuildingSystem {
       this.addEnterableHouse(scene, walls, floors, roofs, wood, h.x, h.z, h.w, h.d, h.floors, h.rot)
     }
 
-    // Free Fire / Railway chain-link boundary fences around East Village
     this.addIronFence(scene, ironFences, ironChains, 368, -46, 398, -46, 2.4)
     this.addIronFence(scene, ironFences, ironChains, 412, -46, 444, -46, 2.4)
     this.addIronFence(scene, ironFences, ironChains, 368, 52, 398, 52, 2.4)
@@ -980,7 +988,6 @@ export class BuildingSystem {
   ): void {
     const gy = this.getHeightAt(0, 0)
 
-    // Free Fire / Railway chain-link boundary fences around Command HQ
     this.addIronFence(scene, ironFences, ironChains, -38, -38, -9, -38, 2.55)
     this.addIronFence(scene, ironFences, ironChains, 9, -38, 38, -38, 2.55)
     this.addIronFence(scene, ironFences, ironChains, -38, 38, -9, 38, 2.55)
@@ -1001,5 +1008,5 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-    }
+                      }
       
