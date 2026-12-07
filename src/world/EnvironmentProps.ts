@@ -28,8 +28,9 @@ export class EnvironmentProps {
     rockTex.vScale = 2
     const rockMat = new StandardMaterial('islandRockMat', scene)
     rockMat.diffuseTexture = rockTex
-    rockMat.diffuseColor = new Color3(0.72, 0.71, 0.68)
-    rockMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
+    // Cool stone-grey tone so boulders stand out cleanly on warm brown soil
+    rockMat.diffuseColor = new Color3(0.64, 0.65, 0.66)
+    rockMat.emissiveColor = new Color3(0.11, 0.11, 0.12)
     rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
     const sandbagTex = new Texture('/assets/textures/sand.jpg', scene)
@@ -75,21 +76,21 @@ export class EnvironmentProps {
       targetHeight: number
       foliage?: boolean
     }> = [
-      // Large Cover Boulders (rock_1.glb) - grounded solidly on terrain
-      { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 4.5 },
-      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 6.5 },
-      { file: 'rock_1.glb', x: 242, z: 22, rotY: 0.9, targetHeight: 5.5 },
-      { file: 'rock_1.glb', x: 336, z: -24, rotY: 2.5, targetHeight: 7.0 },
-      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 4.2 },
-      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 6.0 },
+      // Large Cover Boulders (rock_1.glb)
+      { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 5.5 },
+      { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 7.5 },
+      { file: 'rock_1.glb', x: 242, z: 22, rotY: 0.9, targetHeight: 6.5 },
+      { file: 'rock_1.glb', x: 336, z: -24, rotY: 2.5, targetHeight: 8.0 },
+      { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 5.2 },
+      { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 7.0 },
 
       // Cover Rocks (rock_2.glb)
-      { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 3.5 },
-      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 5.0 },
-      { file: 'rock_2.glb', x: 242, z: -22, rotY: 1.4, targetHeight: 4.2 },
-      { file: 'rock_2.glb', x: 340, z: 20, rotY: 0.2, targetHeight: 6.0 },
-      { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 5.0 },
-      { file: 'rock_2.glb', x: -250, z: -334, rotY: 1.6, targetHeight: 6.5 },
+      { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 5.0 },
+      { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 6.5 },
+      { file: 'rock_2.glb', x: 242, z: -22, rotY: 1.4, targetHeight: 5.5 },
+      { file: 'rock_2.glb', x: 340, z: 20, rotY: 0.2, targetHeight: 7.5 },
+      { file: 'rock_2.glb', x: 444, z: -42, rotY: 2.8, targetHeight: 6.2 },
+      { file: 'rock_2.glb', x: -250, z: -334, rotY: 1.6, targetHeight: 7.5 },
 
       // Flower Bushes (bush_1.glb)
       { file: 'bush_1.glb', x: 18, z: -44, rotY: 0.5, targetHeight: 1.5, foliage: true },
@@ -120,7 +121,7 @@ export class EnvironmentProps {
         const h3 = this.getHeightAt(p.x, p.z + 1.5)
         const h4 = this.getHeightAt(p.x, p.z - 1.5)
         const minGround = Math.min(h0, h1, h2, h3, h4)
-        const sink = p.foliage ? 0.35 : Math.min(1.1, p.targetHeight * 0.24)
+        const sink = p.foliage ? 0.35 : Math.min(1.2, p.targetHeight * 0.24)
         const gy = minGround - sink
 
         return assets.placeModel(
@@ -136,7 +137,7 @@ export class EnvironmentProps {
         )
       }),
     )
-      }
+  }
 
   private createOrganicBoulder(scene: Scene, seed: number): Mesh {
     const rock = MeshBuilder.CreatePolyhedron(
@@ -178,55 +179,83 @@ export class EnvironmentProps {
       return (s % 10000) / 10000
     }
 
-    // 260 cover boulders across open grounds (every 8th = giant Squad Cover Rock)
+    // 520 cover boulders focused across playable open grounds (every 8th = huge Squad Cover Rock)
     let placed = 0
     let attempts = 0
-    while (placed < 260 && attempts < 2600) {
+    while (placed < 520 && attempts < 6000) {
       attempts++
-      const x = (rand() - 0.5) * 1060
-      const z = (rand() - 0.5) * 1060
+      // Concentrate 80% inside [-420, 420] playable battleground so open fields have rich cover
+      const span = rand() < 0.8 ? 840 : 1040
+      const x = (rand() - 0.5) * span
+      const z = (rand() - 0.5) * span
 
       if (Math.hypot(x, z) < 52) continue
-      if (Math.hypot(x + 265, z + 305) < 82) continue
-      if (x > 348 && x < 465 && Math.abs(z) < 82) continue
-      if (Math.abs(x) < 68 && z > 340 && z < 425) continue
-      if (Math.abs(z) < 15 || Math.abs(x) < 15 || Math.abs(z - 260) < 15) continue
+      if (Math.hypot(x + 265, z + 305) < 84) continue
+      if (x > 346 && x < 468 && Math.abs(z) < 84) continue
+      if (Math.abs(x) < 70 && z > 338 && z < 428) continue
+      if (Math.abs(z) < 18 || Math.abs(x) < 18 || Math.abs(z - 260) < 18) continue
 
       const riverX = getRiverCenterX(z)
-      if (Math.abs(x - riverX) < 28) continue
+      if (Math.abs(x - riverX) < 32) continue
 
       const y = this.getHeightAt(x, z)
-      if (y < 0.9) continue
+      if (y < 1.1) continue
 
-      const tmplIdx = placed % templates.length
-      const tmpl = templates[tmplIdx]
+      const tmpl = templates[placed % templates.length]
       if (!tmpl) continue
 
+      const rotY = rand() * Math.PI * 2
       const isSquadRock = placed % 8 === 0
-      let sx: number
-      let sy: number
-      let sz: number
+
       if (isSquadRock) {
-        sx = 5.4 + rand() * 2.6
-        sy = 3.2 + rand() * 1.6
-        sz = 3.8 + rand() * 2.2
+        // Giant 2-rock formation (12-18m wide, 4-5.5m tall) so a full 4-player squad can take cover
+        const sx = 6.2 + rand() * 3.0
+        const sy = 4.2 + rand() * 1.8
+        const sz = 4.0 + rand() * 2.0
+
+        const mainRock = tmpl.clone(`squadRockMain_${placed}`)
+        mainRock.bakeTransformIntoVertices(
+          Matrix.Compose(
+            new Vector3(sx, sy, sz),
+            Quaternion.FromEulerAngles(rand() * 0.18, rotY, rand() * 0.18),
+            new Vector3(x, y + sy * 0.1 - 0.75, z),
+          ),
+        )
+        rockParts.push(mainRock)
+
+        // Side shoulder boulder for angled squad cover
+        const sideTmpl = templates[(placed + 1) % templates.length] ?? tmpl
+        const ox = Math.cos(rotY) * (sx * 0.65)
+        const oz = -Math.sin(rotY) * (sx * 0.65)
+        const sideY = this.getHeightAt(x + ox, z + oz)
+        const sideSy = 2.8 + rand() * 1.2
+        const sideRock = sideTmpl.clone(`squadRockSide_${placed}`)
+        sideRock.bakeTransformIntoVertices(
+          Matrix.Compose(
+            new Vector3(3.8 + rand() * 1.6, sideSy, 3.2 + rand() * 1.4),
+            Quaternion.FromEulerAngles(rand() * 0.2, rotY + 0.8, rand() * 0.2),
+            new Vector3(x + ox, sideY + sideSy * 0.1 - 0.6, z + oz),
+          ),
+        )
+        rockParts.push(sideRock)
       } else {
-        const baseScale = y > 16 ? 2.2 + rand() * 2.4 : 1.55 + rand() * 2.0
-        sx = baseScale * (0.95 + rand() * 0.45)
-        sy = baseScale * (0.7 + rand() * 0.38)
-        sz = baseScale * (0.95 + rand() * 0.45)
+        // Normal solo/duo cover boulder (4-7m wide, 1.8-3.0m tall)
+        const baseScale = y > 16 ? 2.5 + rand() * 2.2 : 2.0 + rand() * 1.8
+        const sx = baseScale * (0.95 + rand() * 0.45)
+        const sy = baseScale * (0.78 + rand() * 0.35)
+        const sz = baseScale * (0.95 + rand() * 0.45)
+
+        const clone = tmpl.clone(`islandRock_${placed}`)
+        clone.bakeTransformIntoVertices(
+          Matrix.Compose(
+            new Vector3(sx, sy, sz),
+            Quaternion.FromEulerAngles(rand() * 0.25, rotY, rand() * 0.25),
+            new Vector3(x, y + sy * 0.12 - 0.45, z),
+          ),
+        )
+        rockParts.push(clone)
       }
 
-      const sinkY = isSquadRock ? 0.65 : 0.35
-      const clone = tmpl.clone(`islandRock_${placed}`)
-      clone.bakeTransformIntoVertices(
-        Matrix.Compose(
-          new Vector3(sx, sy, sz),
-          Quaternion.FromEulerAngles(rand() * 0.25, rand() * Math.PI * 2, rand() * 0.25),
-          new Vector3(x, y + sy * 0.12 - sinkY, z),
-        ),
-      )
-      rockParts.push(clone)
       placed++
     }
 
@@ -297,9 +326,9 @@ export class EnvironmentProps {
     const coverSpots: Array<{ x: number; z: number; rot: number }> = [
       { x: -16, z: -34, rot: 0.1 },
       { x: 16, z: 34, rot: -0.1 },
-      { x: 252, z: -7, rot: 1.57 },
-      { x: 252, z: 7, rot: 1.57 },
-      { x: 328, z: -7, rot: 1.57 },
+      { x: 248, z: -9, rot: 1.57 },
+      { x: 248, z: 9, rot: 1.57 },
+      { x: 332, z: -9, rot: 1.57 },
       { x: 388, z: -2, rot: 0.2 },
       { x: 416, z: 12, rot: -0.3 },
       { x: -8, z: 365, rot: 0.0 },
@@ -332,4 +361,4 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-                                         }
+                                       }
