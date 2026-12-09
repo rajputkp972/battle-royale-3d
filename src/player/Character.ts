@@ -1,12 +1,16 @@
 import {
   AbstractMesh,
+  AnimationGroup,
   Color3,
   MeshBuilder,
+  PBRMaterial,
   Scene,
+  SceneLoader,
   StandardMaterial,
   TransformNode,
   Vector3,
 } from '@babylonjs/core'
+import '@babylonjs/loaders/glTF'
 
 export interface CharacterRig {
   root: TransformNode
@@ -17,23 +21,31 @@ export interface CharacterRig {
   rightArmPivot: TransformNode
   leftLegPivot: TransformNode
   rightLegPivot: TransformNode
+  visualRoot?: TransformNode
+  glbAnimations?: Map<string, AnimationGroup>
 }
 
 /**
- * Procedural articulated military character (~1.8m tall).
- * Uses a modular rig hierarchy so a downloaded .glb soldier can replace
- * these meshes later without changing Movement, Camera, or Controls.
+ * Player character controller (~1.78m tall).
+ * Loads the rigged SWAT soldier (/assets/player/player.glb) with merged Mixamo
+ * animations while keeping a lightweight fallback rig until the GLB finishes loading.
  */
 export class Character {
   readonly rig: CharacterRig
   private readonly meshes: AbstractMesh[] = []
+  private readonly fallbackMeshes: AbstractMesh[] = []
   private readonly materials: StandardMaterial[] = []
+  private readonly glbGroups: AnimationGroup[] = []
+  private disposed = false
 
   constructor(scene: Scene, startPosition: Vector3 = Vector3.Zero()) {
     const root = new TransformNode('playerRoot', scene)
     root.position.copyFrom(startPosition)
 
-    // Matte military materials (lightweight and visible under all weather lighting)
+    const visualRoot = new TransformNode('playerVisualRoot', scene)
+    visualRoot.parent = root
+
+    // Lightweight fallback rig (shown briefly while player.glb downloads)
     const matUniform = this.createMat(scene, 'charUniform', new Color3(0.24, 0.29, 0.21))
     const matVest = this.createMat(scene, 'charVest', new Color3(0.14, 0.16, 0.14))
     const matPants = this.createMat(scene, 'charPants', new Color3(0.20, 0.22, 0.18))
@@ -43,7 +55,6 @@ export class Character {
     const matVisor = this.createMat(scene, 'charVisor', new Color3(0.06, 0.08, 0.10))
     const matPack = this.createMat(scene, 'charPack', new Color3(0.28, 0.25, 0.18))
 
-    // Pelvis (center of body, ~0.95m above ground)
     const pelvis = new TransformNode('playerPelvis', scene)
     pelvis.parent = root
     pelvis.position.set(0, 0.95, 0)
@@ -51,9 +62,8 @@ export class Character {
     const hipMesh = MeshBuilder.CreateBox('charHips', { width: 0.36, height: 0.16, depth: 0.22 }, scene)
     hipMesh.material = matPants
     hipMesh.parent = pelvis
-    this.registerMesh(hipMesh)
+    this.registerFallbackMesh(hipMesh)
 
-    // Torso
     const torso = new TransformNode('playerTorso', scene)
     torso.parent = pelvis
     torso.position.set(0, 0.08, 0)
@@ -62,21 +72,20 @@ export class Character {
     chest.material = matUniform
     chest.position.set(0, 0.24, 0)
     chest.parent = torso
-    this.registerMesh(chest)
+    this.registerFallbackMesh(chest)
 
     const vest = MeshBuilder.CreateBox('charVestMesh', { width: 0.45, height: 0.40, depth: 0.28 }, scene)
     vest.material = matVest
     vest.position.set(0, 0.25, 0)
     vest.parent = torso
-    this.registerMesh(vest)
+    this.registerFallbackMesh(vest)
 
     const backpack = MeshBuilder.CreateBox('charBackpack', { width: 0.30, height: 0.38, depth: 0.16 }, scene)
     backpack.material = matPack
     backpack.position.set(0, 0.27, -0.20)
     backpack.parent = torso
-    this.registerMesh(backpack)
+    this.registerFallbackMesh(backpack)
 
-    // Head + Helmet
     const head = new TransformNode('playerHead', scene)
     head.parent = torso
     head.position.set(0, 0.50, 0)
@@ -85,13 +94,13 @@ export class Character {
     neck.material = matSkin
     neck.position.set(0, 0.04, 0)
     neck.parent = head
-    this.registerMesh(neck)
+    this.registerFallbackMesh(neck)
 
     const headMesh = MeshBuilder.CreateSphere('charHeadMesh', { diameter: 0.23, segments: 10 }, scene)
     headMesh.material = matSkin
     headMesh.position.set(0, 0.16, 0)
     headMesh.parent = head
-    this.registerMesh(headMesh)
+    this.registerFallbackMesh(headMesh)
 
     const helmet = MeshBuilder.CreateSphere(
       'charHelmetMesh',
@@ -101,19 +110,16 @@ export class Character {
     helmet.material = matHelmet
     helmet.position.set(0, 0.21, -0.01)
     helmet.parent = head
-    this.registerMesh(helmet)
+    this.registerFallbackMesh(helmet)
 
     const visor = MeshBuilder.CreateBox('charVisorMesh', { width: 0.19, height: 0.06, depth: 0.05 }, scene)
     visor.material = matVisor
     visor.position.set(0, 0.18, 0.11)
     visor.parent = head
-    this.registerMesh(visor)
+    this.registerFallbackMesh(visor)
 
-    // Arms
     const leftArmPivot = this.buildArm(scene, 'Left', -0.28, torso, matUniform, matSkin, matBoots)
     const rightArmPivot = this.buildArm(scene, 'Right', 0.28, torso, matUniform, matSkin, matBoots)
-
-    // Legs
     const leftLegPivot = this.buildLeg(scene, 'Left', -0.11, pelvis, matPants, matBoots)
     const rightLegPivot = this.buildLeg(scene, 'Right', 0.11, pelvis, matPants, matBoots)
 
@@ -126,6 +132,96 @@ export class Character {
       rightArmPivot,
       leftLegPivot,
       rightLegPivot,
+      visualRoot,
+    }
+
+    void this.loadSwatModel(scene)
+  }
+
+  private async loadSwatModel(scene: Scene): Promise<void> {
+    try {
+      const container = await SceneLoader.LoadAssetContainerAsync(
+        '/assets/player/',
+        'player.glb',
+        scene,
+      )
+
+      if (this.disposed) {
+        container.dispose()
+        return
+      }
+
+      // Fix PBR metallic/roughness so SWAT uniform looks crisp & matte in daylight
+      for (const mat of container.materials) {
+        if (mat instanceof PBRMaterial) {
+          mat.metallic = 0.05
+          if (mat.roughness === null || mat.roughness < 0.75) {
+            mat.roughness = 0.85
+          }
+          mat.environmentIntensity = 0.65
+        }
+      }
+
+      container.addAllToScene()
+
+      const modelHolder = new TransformNode('swatModelHolder', scene)
+      modelHolder.parent = this.rig.visualRoot ?? this.rig.root
+
+      for (const node of container.rootNodes) {
+        node.parent = modelHolder
+        node.computeWorldMatrix(true)
+      }
+
+      // Measure height & normalize to exact 1.78m grounded at Y = 0
+      let minY = Number.POSITIVE_INFINITY
+      let maxY = Number.NEGATIVE_INFINITY
+      let foundGeometry = false
+
+      for (const mesh of container.meshes) {
+        mesh.isPickable = false
+        mesh.checkCollisions = false
+        this.meshes.push(mesh)
+
+        if (mesh.getTotalVertices() > 0) {
+          mesh.computeWorldMatrix(true)
+          const bb = mesh.getBoundingInfo().boundingBox
+          minY = Math.min(minY, bb.minimumWorld.y)
+          maxY = Math.max(maxY, bb.maximumWorld.y)
+          foundGeometry = true
+        }
+      }
+
+      if (foundGeometry) {
+        const rawHeight = Math.max(0.1, maxY - minY)
+        const scale = 1.78 / rawHeight
+        modelHolder.scaling.setAll(scale)
+        const rootY = this.rig.root.position.y
+        modelHolder.position.y = -(minY - rootY) * scale
+      }
+
+      // Register merged Mixamo animation groups (idle, walk, run, jump, crouch)
+      const animMap = new Map<string, AnimationGroup>()
+      for (const group of container.animationGroups) {
+        group.stop()
+        group.enableBlending = true
+        group.blendingSpeed = 0.14
+        const key = group.name.trim().toLowerCase()
+        animMap.set(key, group)
+        this.glbGroups.push(group)
+      }
+
+      if (animMap.size > 0) {
+        this.rig.glbAnimations = animMap
+      }
+
+      // Hide & dispose fallback blocky meshes now that SWAT soldier is active
+      for (const m of this.fallbackMeshes) {
+        m.setEnabled(false)
+        m.dispose()
+      }
+      this.fallbackMeshes.length = 0
+    } catch (err) {
+      console.warn('[Character] Failed to load /assets/player/player.glb, keeping fallback rig:', err)
     }
   }
 
@@ -146,19 +242,19 @@ export class Character {
     upper.material = matUniform
     upper.position.set(0, -0.15, 0)
     upper.parent = pivot
-    this.registerMesh(upper)
+    this.registerFallbackMesh(upper)
 
     const forearm = MeshBuilder.CreateBox(`char${side}Forearm`, { width: 0.10, height: 0.26, depth: 0.10 }, scene)
     forearm.material = matSkin
     forearm.position.set(0, -0.41, 0.02)
     forearm.parent = pivot
-    this.registerMesh(forearm)
+    this.registerFallbackMesh(forearm)
 
     const glove = MeshBuilder.CreateBox(`char${side}Glove`, { width: 0.10, height: 0.10, depth: 0.10 }, scene)
     glove.material = matGlove
     glove.position.set(0, -0.57, 0.03)
     glove.parent = pivot
-    this.registerMesh(glove)
+    this.registerFallbackMesh(glove)
 
     return pivot
   }
@@ -179,19 +275,19 @@ export class Character {
     thigh.material = matPants
     thigh.position.set(0, -0.22, 0)
     thigh.parent = pivot
-    this.registerMesh(thigh)
+    this.registerFallbackMesh(thigh)
 
     const shin = MeshBuilder.CreateBox(`char${side}Shin`, { width: 0.13, height: 0.36, depth: 0.14 }, scene)
     shin.material = matPants
     shin.position.set(0, -0.60, 0)
     shin.parent = pivot
-    this.registerMesh(shin)
+    this.registerFallbackMesh(shin)
 
     const boot = MeshBuilder.CreateBox(`char${side}Boot`, { width: 0.14, height: 0.14, depth: 0.24 }, scene)
     boot.material = matBoots
     boot.position.set(0, -0.83, 0.04)
     boot.parent = pivot
-    this.registerMesh(boot)
+    this.registerFallbackMesh(boot)
 
     return pivot
   }
@@ -204,10 +300,11 @@ export class Character {
     return mat
   }
 
-  private registerMesh(mesh: AbstractMesh): void {
+  private registerFallbackMesh(mesh: AbstractMesh): void {
     mesh.isPickable = false
     mesh.checkCollisions = false
     this.meshes.push(mesh)
+    this.fallbackMeshes.push(mesh)
   }
 
   get position(): Vector3 {
@@ -227,9 +324,12 @@ export class Character {
   }
 
   dispose(): void {
-    for (const m of this.meshes) m.dispose()
+    this.disposed = true
+    for (const g of this.glbGroups) g.dispose()
+    for (const m of this.meshes) {
+      if (!m.isDisposed()) m.dispose()
+    }
     for (const mat of this.materials) mat.dispose()
     this.rig.root.dispose()
   }
-                                                                 }
-      
+      }
