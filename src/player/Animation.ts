@@ -11,13 +11,15 @@ export type CharacterAnimState =
   | 'prone'
 
 /**
- * Procedural animation controller for all 7 locomotion states:
- * Idle, Walk, Run, Sprint, Jump, Crouch, and Prone.
+ * Animation controller for all 7 locomotion states.
+ * Drives the merged Mixamo GLB AnimationGroups (idle, walk, run, jump, crouch)
+ * with smooth weight cross-fading, and falls back to procedural motion while loading.
  */
 export class CharacterAnimation {
   private readonly rig: CharacterRig
   private cycle = 0
   private currentState: CharacterAnimState = 'idle'
+  private activeClipKey = ''
 
   constructor(rig: CharacterRig) {
     this.rig = rig
@@ -28,7 +30,131 @@ export class CharacterAnimation {
   }
 
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
+    const prevState = this.currentState
     this.currentState = state
+
+    const glbAnims = this.rig.glbAnimations
+    if (glbAnims && glbAnims.size > 0) {
+      this.updateGlbAnimations(dt, state, prevState, isMoving)
+      return
+    }
+
+    this.updateProceduralFallback(dt, state, isMoving)
+  }
+
+  private updateGlbAnimations(
+    dt: number,
+    state: CharacterAnimState,
+    prevState: CharacterAnimState,
+    isMoving: boolean,
+  ): void {
+    const glbAnims = this.rig.glbAnimations
+    if (!glbAnims) return
+
+    // Map all 7 game states to the 5 merged Mixamo clips
+    let clipKey = 'idle'
+    let loop = true
+    let speedRatio = 1.0
+
+    switch (state) {
+      case 'idle':
+        clipKey = 'idle'
+        loop = true
+        speedRatio = 1.0
+        break
+      case 'walk':
+        clipKey = 'walk'
+        loop = true
+        speedRatio = 1.0
+        break
+      case 'run':
+        clipKey = 'run'
+        loop = true
+        speedRatio = 1.0
+        break
+      case 'sprint':
+        clipKey = 'run'
+        loop = true
+        speedRatio = 1.32
+        break
+      case 'jump':
+        clipKey = 'jump'
+        loop = false
+        speedRatio = 1.15
+        break
+      case 'crouch':
+        clipKey = 'crouch'
+        loop = true
+        speedRatio = isMoving ? 1.25 : 0.75
+        break
+      case 'prone':
+        clipKey = 'crouch'
+        loop = true
+        speedRatio = isMoving ? 1.1 : 0.0
+        break
+    }
+
+    // Fallback to 'idle' if a clip name is missing
+    if (!glbAnims.has(clipKey)) {
+      clipKey = glbAnims.keys().next().value ?? ''
+    }
+
+    const targetGroup = glbAnims.get(clipKey)
+    if (targetGroup) {
+      targetGroup.speedRatio = speedRatio
+      const enteringJump = state === 'jump' && prevState !== 'jump'
+      if (!targetGroup.isPlaying || enteringJump) {
+        if (enteringJump) {
+          targetGroup.reset()
+        }
+        targetGroup.start(loop, speedRatio, targetGroup.from, targetGroup.to, false)
+      }
+      this.activeClipKey = clipKey
+    }
+
+    // Smooth cross-fade between active and inactive animation groups
+    const weightBlend = Math.min(1, dt * 10)
+    for (const [key, group] of glbAnims.entries()) {
+      const targetWeight = key === this.activeClipKey ? 1 : 0
+      const nextWeight = Scalar.Lerp(group.weight, targetWeight, weightBlend)
+      group.setWeightForAllAnimatables(nextWeight)
+      if (targetWeight === 0 && nextWeight < 0.02 && group.isPlaying) {
+        group.stop()
+      }
+    }
+
+    // Subtle visual adjustments for crouch-walk & prone stance on the GLB root
+    const visual = this.rig.visualRoot
+    if (visual) {
+      const posBlend = Math.min(1, dt * 12)
+      let targetY = 0
+      let targetPitch = 0
+      let targetRoll = 0
+
+      if (state === 'prone') {
+        targetY = 0.22
+        targetPitch = 1.44
+        if (isMoving) {
+          this.cycle += dt * 6.5
+          targetRoll = Math.sin(this.cycle) * 0.12
+        }
+      } else if (state === 'crouch' && isMoving) {
+        this.cycle += dt * 7.5
+        targetY = Math.abs(Math.sin(this.cycle)) * 0.045
+        targetRoll = Math.cos(this.cycle) * 0.04
+      }
+
+      visual.position.y = Scalar.Lerp(visual.position.y, targetY, posBlend)
+      visual.rotation.x = Scalar.Lerp(visual.rotation.x, targetPitch, posBlend)
+      visual.rotation.z = Scalar.Lerp(visual.rotation.z, targetRoll, posBlend)
+    }
+  }
+
+  private updateProceduralFallback(
+    dt: number,
+    state: CharacterAnimState,
+    isMoving: boolean,
+  ): void {
     const blend = Math.min(1, dt * 12)
 
     let targetPelvisY = 0.95
@@ -148,3 +274,4 @@ export class CharacterAnimation {
     this.rig.rightArmPivot.rotation.x = Scalar.Lerp(this.rig.rightArmPivot.rotation.x, rightArmX, blend)
   }
           }
+            
