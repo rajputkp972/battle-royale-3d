@@ -13,7 +13,7 @@ export type CharacterAnimState =
 /**
  * Animation controller for all 7 locomotion states.
  * Drives the merged Mixamo GLB AnimationGroups (idle, walk, run, jump, crouch)
- * with explicit weight tracking and smooth cross-fading.
+ * with instant jump takeoff and flat prone alignment.
  */
 export class CharacterAnimation {
   private readonly rig: CharacterRig
@@ -33,6 +33,7 @@ export class CharacterAnimation {
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
     const prevState = this.currentState
     this.currentState = state
+    this.rig.isProne = state === 'prone'
 
     const glbAnims = this.rig.glbAnimations
     if (glbAnims && glbAnims.size > 0) {
@@ -80,7 +81,7 @@ export class CharacterAnimation {
       case 'jump':
         clipKey = 'jump'
         loop = false
-        speedRatio = 1.15
+        speedRatio = 1.25
         break
       case 'crouch':
         clipKey = 'crouch'
@@ -88,9 +89,10 @@ export class CharacterAnimation {
         speedRatio = isMoving ? 1.25 : 0.8
         break
       case 'prone':
-        clipKey = 'crouch'
+        // Use straight-legged idle/walk base so knees don't stick up when pitched flat
+        clipKey = isMoving ? 'walk' : 'idle'
         loop = true
-        speedRatio = isMoving ? 1.1 : 0.15
+        speedRatio = isMoving ? 0.72 : 0.6
         break
     }
 
@@ -99,22 +101,26 @@ export class CharacterAnimation {
     }
 
     const firstActivation = this.clipWeights.size === 0
+    const enteringJump = state === 'jump' && prevState !== 'jump'
     const targetGroup = glbAnims.get(clipKey)
 
     if (targetGroup) {
       targetGroup.speedRatio = speedRatio
-      const enteringJump = state === 'jump' && prevState !== 'jump'
       if (!targetGroup.isPlaying || enteringJump) {
         if (enteringJump) {
           targetGroup.reset()
         }
-        targetGroup.start(loop, speedRatio, targetGroup.from, targetGroup.to, false)
+        // Skip Mixamo's 0.35s ground wind-up crouch on Jump so takeoff is instant
+        const startFrame = enteringJump
+          ? Math.min(targetGroup.from + 0.36, targetGroup.to * 0.2)
+          : targetGroup.from
+        targetGroup.start(loop, speedRatio, startFrame, targetGroup.to, false)
       }
       this.activeClipKey = clipKey
     }
 
-    // Track explicit weights [0..1] per clip so Babylon's default -1 weight never stalls blending
-    const weightBlend = firstActivation ? 1 : Math.min(1, dt * 12)
+    // Snap immediately on jump takeoff; smooth cross-fade on ground transitions
+    const weightBlend = firstActivation || enteringJump ? 1 : Math.min(1, dt * 15)
     for (const [key, group] of glbAnims.entries()) {
       const targetWeight = key === this.activeClipKey ? 1 : 0
       const prevWeight = this.clipWeights.get(key) ?? (firstActivation && targetWeight === 1 ? 1 : 0)
@@ -129,20 +135,20 @@ export class CharacterAnimation {
       }
     }
 
-    // Subtle visual adjustments for crouch-walk & prone stance
+    // Visual stance alignment for flat prone & crouch-walk
     const visual = this.rig.visualRoot
     if (visual) {
-      const posBlend = Math.min(1, dt * 12)
+      const posBlend = Math.min(1, dt * 14)
       let targetY = 0
       let targetPitch = 0
       let targetRoll = 0
 
       if (state === 'prone') {
-        targetY = 0.18
-        targetPitch = 1.48
+        targetY = 0.20
+        targetPitch = 1.44
         if (isMoving) {
           this.cycle += dt * 6.5
-          targetRoll = Math.sin(this.cycle) * 0.10
+          targetRoll = Math.sin(this.cycle) * 0.08
         }
       } else if (state === 'crouch' && isMoving) {
         this.cycle += dt * 7.5
@@ -279,5 +285,5 @@ export class CharacterAnimation {
     this.rig.leftArmPivot.rotation.x = Scalar.Lerp(this.rig.leftArmPivot.rotation.x, leftArmX, blend)
     this.rig.rightArmPivot.rotation.x = Scalar.Lerp(this.rig.rightArmPivot.rotation.x, rightArmX, blend)
   }
-          }
+        }
             
