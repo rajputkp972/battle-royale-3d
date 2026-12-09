@@ -45,7 +45,6 @@ export class Character {
     const visualRoot = new TransformNode('playerVisualRoot', scene)
     visualRoot.parent = root
 
-    // Lightweight fallback rig (shown briefly while player.glb downloads)
     const matUniform = this.createMat(scene, 'charUniform', new Color3(0.24, 0.29, 0.21))
     const matVest = this.createMat(scene, 'charVest', new Color3(0.14, 0.16, 0.14))
     const matPants = this.createMat(scene, 'charPants', new Color3(0.20, 0.22, 0.18))
@@ -151,7 +150,6 @@ export class Character {
         return
       }
 
-      // Fix PBR metallic/roughness so SWAT uniform looks crisp & matte in daylight
       for (const mat of container.materials) {
         if (mat instanceof PBRMaterial) {
           mat.metallic = 0.05
@@ -172,7 +170,6 @@ export class Character {
         node.computeWorldMatrix(true)
       }
 
-      // Measure height & normalize to exact 1.78m grounded at Y = 0
       let minY = Number.POSITIVE_INFINITY
       let maxY = Number.NEGATIVE_INFINITY
       let foundGeometry = false
@@ -199,22 +196,26 @@ export class Character {
         modelHolder.position.y = -(minY - rootY) * scale
       }
 
-      // Register merged Mixamo animation groups (idle, walk, run, jump, crouch)
       const animMap = new Map<string, AnimationGroup>()
       for (const group of container.animationGroups) {
         group.stop()
-        group.enableBlending = true
-        group.blendingSpeed = 0.14
         const key = group.name.trim().toLowerCase()
         animMap.set(key, group)
         this.glbGroups.push(group)
+      }
+
+      // Immediately start 'idle' at full weight so the soldier never flashes T-pose
+      const idleGroup = animMap.get('idle') ?? container.animationGroups[0]
+      if (idleGroup) {
+        idleGroup.start(true, 1.0, idleGroup.from, idleGroup.to, false)
+        idleGroup.weight = 1.0
+        idleGroup.setWeightForAllAnimatables(1.0)
       }
 
       if (animMap.size > 0) {
         this.rig.glbAnimations = animMap
       }
 
-      // Hide & dispose fallback blocky meshes now that SWAT soldier is active
       for (const m of this.fallbackMeshes) {
         m.setEnabled(false)
         m.dispose()
@@ -333,3 +334,4 @@ export class Character {
     this.rig.root.dispose()
   }
       }
+      
