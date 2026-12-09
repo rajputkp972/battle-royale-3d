@@ -1,6 +1,5 @@
 import {
   Color3,
-  DynamicTexture,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -45,16 +44,16 @@ export class BuildingSystem {
   private readonly floorsMesh: Mesh
   private readonly roofsMesh: Mesh
   private readonly woodMesh: Mesh
-  private readonly ironFenceMesh: Mesh
-  private readonly ironChainMesh: Mesh
   private readonly containersMesh: Mesh
   private readonly runwayMesh: Mesh
 
   private readonly watchtowerSpots: WatchtowerSpot[] = [
-    { x: 32, z: 32, rotY: -0.78, targetHeight: 16.5 },
-    { x: -32, z: -32, rotY: 2.35, targetHeight: 16.5 },
-    { x: 362, z: -42, rotY: 0.4, targetHeight: 16.5 },
-    { x: -228, z: -286, rotY: 1.2, targetHeight: 16.5 },
+    { x: 32, z: 32, rotY: -0.78, targetHeight: 16.37 },
+    { x: -32, z: -32, rotY: 2.35, targetHeight: 16.37 },
+    { x: -24, z: -76, rotY: 0.8, targetHeight: 16.37 },
+    { x: 362, z: -42, rotY: 0.4, targetHeight: 16.37 },
+    { x: 58, z: 362, rotY: -1.57, targetHeight: 16.37 },
+    { x: -228, z: -286, rotY: 1.2, targetHeight: 16.37 },
   ]
 
   constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
@@ -91,22 +90,6 @@ export class BuildingSystem {
     woodMat.emissiveColor = new Color3(0.18, 0.14, 0.1)
     woodMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
-    const ironFenceMat = new StandardMaterial('ironFenceMat', scene)
-    ironFenceMat.diffuseColor = new Color3(0.24, 0.27, 0.3)
-    ironFenceMat.emissiveColor = new Color3(0.06, 0.065, 0.075)
-    ironFenceMat.specularColor = new Color3(0.45, 0.48, 0.54)
-    ironFenceMat.specularPower = 36
-
-    const chainTex = this.createChainLinkTexture(scene)
-    const ironChainMat = new StandardMaterial('ironChainLinkMat', scene)
-    ironChainMat.diffuseTexture = chainTex
-    ironChainMat.useAlphaFromDiffuseTexture = true
-    ironChainMat.alphaCutOff = 0.35
-    ironChainMat.diffuseColor = new Color3(0.75, 0.78, 0.82)
-    ironChainMat.emissiveColor = new Color3(0.12, 0.13, 0.15)
-    ironChainMat.specularColor = new Color3(0.35, 0.38, 0.42)
-    ironChainMat.backFaceCulling = false
-
     const containerTex = new Texture('/assets/textures/container.jpg', scene)
     containerTex.uScale = 1
     containerTex.vScale = 1
@@ -130,53 +113,29 @@ export class BuildingSystem {
     const floorParts: Mesh[] = []
     const roofParts: Mesh[] = []
     const woodParts: Mesh[] = []
-    const ironFenceParts: Mesh[] = []
-    const ironChainParts: Mesh[] = []
     const containerParts: Mesh[] = []
     const runwayParts: Mesh[] = []
 
-    this.buildEastVillage(scene, wallParts, floorParts, roofParts, woodParts, ironFenceParts, ironChainParts)
+    this.buildEastVillage(scene, wallParts, floorParts, roofParts, woodParts)
     this.buildSouthSupplyPort(scene, wallParts, floorParts, roofParts, woodParts, containerParts)
     this.buildNorthWestAirfield(scene, wallParts, floorParts, roofParts, woodParts, runwayParts)
-    this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts, ironFenceParts, ironChainParts)
-
-    for (const wt of this.watchtowerSpots) {
-      this.addWatchtowerStairs(scene, woodParts, wt)
-    }
+    this.buildCommandHqCompound(scene, wallParts, roofParts, woodParts)
 
     this.wallsMesh = Mesh.MergeMeshes(wallParts, true, true) ?? (wallParts[0] as Mesh)
     this.wallsMesh.material = wallMat
-    this.wallsMesh.checkCollisions = true
 
     this.floorsMesh = Mesh.MergeMeshes(floorParts, true, true) ?? (floorParts[0] as Mesh)
     this.floorsMesh.material = floorMat
-    this.floorsMesh.checkCollisions = true
 
     this.roofsMesh = Mesh.MergeMeshes(roofParts, true, true) ?? (roofParts[0] as Mesh)
     this.roofsMesh.material = roofMat
 
     this.woodMesh = Mesh.MergeMeshes(woodParts, true, true) ?? (woodParts[0] as Mesh)
     this.woodMesh.material = woodMat
-    this.woodMesh.checkCollisions = true
-
-    this.ironFenceMesh =
-      Mesh.MergeMeshes(ironFenceParts, true, true) ?? (ironFenceParts[0] as Mesh)
-    this.ironFenceMesh.name = 'ironFenceFrame'
-    this.ironFenceMesh.material = ironFenceMat
-    this.ironFenceMesh.isPickable = true
-    this.ironFenceMesh.checkCollisions = true
-
-    this.ironChainMesh =
-      Mesh.MergeMeshes(ironChainParts, true, true) ?? (ironChainParts[0] as Mesh)
-    this.ironChainMesh.name = 'ironChainPanel'
-    this.ironChainMesh.material = ironChainMat
-    this.ironChainMesh.isPickable = true
-    this.ironChainMesh.checkCollisions = true
 
     this.containersMesh =
       Mesh.MergeMeshes(containerParts, true, true) ?? (containerParts[0] as Mesh)
     this.containersMesh.material = containerMat
-    this.containersMesh.checkCollisions = true
 
     this.runwayMesh = Mesh.MergeMeshes(runwayParts, true, true) ?? (runwayParts[0] as Mesh)
     this.runwayMesh.material = runwayMat
@@ -200,313 +159,71 @@ export class BuildingSystem {
       rotY: number
       targetHeight: number
     }> = [
+      { file: 'factory.glb', x: 34, z: -72, rotY: 0, targetHeight: 18.3 },
       ...this.watchtowerSpots.map((wt) => ({
-        file: 'watchtower.glb',
+        file: 'watchtower-new.glb',
         x: wt.x,
         z: wt.z,
         rotY: wt.rotY,
         targetHeight: wt.targetHeight,
       })),
-
-      { file: 'house_1.glb', x: 52, z: -18, rotY: -1.57, targetHeight: 8.5 },
-      { file: 'house_1.glb', x: 356, z: 16, rotY: 1.57, targetHeight: 8.5 },
-      { file: 'house_1.glb', x: 454, z: -16, rotY: -1.57, targetHeight: 8.5 },
-
-      { file: 'house_2.glb', x: -52, z: 18, rotY: 1.57, targetHeight: 5.5 },
-      { file: 'house_2.glb', x: 358, z: -16, rotY: 1.57, targetHeight: 5.5 },
-      { file: 'house_2.glb', x: 452, z: 20, rotY: -1.57, targetHeight: 5.5 },
-
-      { file: 'building_1.glb', x: 52, z: 22, rotY: -1.57, targetHeight: 13.5 },
-      { file: 'building_1.glb', x: 24, z: 352, rotY: -1.57, targetHeight: 13.5 },
-      { file: 'building_1.glb', x: -265, z: -286, rotY: 0.25, targetHeight: 13.5 },
+      { file: 'colourful_house.glb', x: -48, z: -64, rotY: 1.57, targetHeight: 10.58 },
+      { file: 'colourful_house.glb', x: 56, z: 24, rotY: -1.57, targetHeight: 10.58 },
+      { file: 'colourful_house.glb', x: 358, z: -18, rotY: 1.57, targetHeight: 10.58 },
+      { file: 'colourful_house.glb', x: 424, z: -58, rotY: 0, targetHeight: 10.58 },
+      { file: 'colourful_house.glb', x: -54, z: 352, rotY: 1.57, targetHeight: 10.58 },
+      { file: 'colourful_house.glb', x: -265, z: -256, rotY: 0.25, targetHeight: 10.58 },
+      { file: '2_manjil_house.glb', x: 74, z: -68, rotY: -1.57, targetHeight: 9.2 },
+      { file: '2_manjil_house.glb', x: 56, z: -18, rotY: -1.57, targetHeight: 9.2 },
+      { file: '2_manjil_house.glb', x: 454, z: -18, rotY: -1.57, targetHeight: 9.2 },
+      { file: '2_manjil_house.glb', x: 396, z: 64, rotY: 3.14, targetHeight: 9.2 },
+      { file: '2_manjil_house.glb', x: 32, z: 352, rotY: -1.57, targetHeight: 9.2 },
+      { file: '2_manjil_house.glb', x: -302, z: -262, rotY: 0.25, targetHeight: 9.2 },
+      { file: 'village_house.glb', x: 352, z: 22, rotY: 1.57, targetHeight: 8.02 },
+      { file: 'village_house.glb', x: 456, z: 24, rotY: -1.57, targetHeight: 8.02 },
+      { file: 'village_house.glb', x: 438, z: 68, rotY: 3.14, targetHeight: 8.02 },
+      { file: 'village_house.glb', x: 185, z: -26, rotY: 0, targetHeight: 8.02 },
+      { file: 'village_house.glb', x: -185, z: -26, rotY: 0, targetHeight: 8.02 },
+      { file: 'village_house.glb', x: -26, z: 215, rotY: 1.57, targetHeight: 8.02 },
+      { file: 'house.glb', x: -56, z: 22, rotY: 1.57, targetHeight: 7.44 },
+      { file: 'house.glb', x: 24, z: 58, rotY: 3.14, targetHeight: 7.44 },
+      { file: 'house.glb', x: 404, z: 84, rotY: 3.14, targetHeight: 7.44 },
+      { file: 'house.glb', x: -22, z: 348, rotY: 0, targetHeight: 7.44 },
+      { file: 'house.glb', x: 205, z: 24, rotY: 3.14, targetHeight: 7.44 },
+      { file: 'house.glb', x: -195, z: 24, rotY: 3.14, targetHeight: 7.44 },
     ]
 
     await Promise.all(
       placements.map(async (p) => {
-        const gy = this.getHeightAt(p.x, p.z) - 0.15
+        const gy = this.getHeightAt(p.x, p.z) + 0.05
         const wrapper = await assets.placeModel(
           folder,
           p.file,
           new Vector3(p.x, gy, p.z),
           p.rotY,
-          { targetHeight: p.targetHeight, fixPbrMaterials: true },
+          { targetHeight: p.targetHeight, fixPbrMaterials: true, keepOriginY: true },
         )
-        if (wrapper) {
-          this.prepareGlbBuilding(wrapper, p.file !== 'watchtower.glb')
+        if (wrapper && p.file !== 'watchtower-new.glb') {
+          this.openGlbDoors(wrapper)
         }
       }),
     )
   }
 
-  private prepareGlbBuilding(wrapper: TransformNode, openDoors: boolean): void {
+  private openGlbDoors(wrapper: TransformNode): void {
     const meshes = wrapper.getChildMeshes(false)
+    if (meshes.length <= 1) return
     for (const m of meshes) {
       const name = m.name.toLowerCase()
       const matName = m.material?.name?.toLowerCase() ?? ''
-      if (
-        openDoors &&
-        meshes.length > 1 &&
-        (name.includes('door') || name.includes('gate') || matName.includes('door'))
-      ) {
+      if (name.includes('door') || name.includes('gate') || matName.includes('door')) {
         m.isVisible = false
         m.isPickable = false
         m.checkCollisions = false
         m.setEnabled(false)
-        continue
-      }
-      m.isPickable = true
-      m.checkCollisions = true
-      if (m.material) {
-        m.material.backFaceCulling = false
       }
     }
-  }
-
-  private createChainLinkTexture(scene: Scene): DynamicTexture {
-    const tex = new DynamicTexture('chainLinkWireTex', { width: 256, height: 256 }, scene, true)
-    const ctx = tex.getContext()
-    ctx.clearRect(0, 0, 256, 256)
-
-    const step = 32
-    ctx.strokeStyle = 'rgba(34, 38, 44, 0.98)'
-    ctx.lineWidth = 4.5
-    for (let i = -256; i <= 512; i += step) {
-      ctx.beginPath()
-      ctx.moveTo(i, 0)
-      ctx.lineTo(i + 256, 256)
-      ctx.stroke()
-
-      ctx.beginPath()
-      ctx.moveTo(i, 256)
-      ctx.lineTo(i + 256, 0)
-      ctx.stroke()
-    }
-
-    ctx.strokeStyle = 'rgba(170, 178, 188, 0.92)'
-    ctx.lineWidth = 1.6
-    for (let i = -256; i <= 512; i += step) {
-      ctx.beginPath()
-      ctx.moveTo(i - 1, 0)
-      ctx.lineTo(i + 255, 256)
-      ctx.stroke()
-
-      ctx.beginPath()
-      ctx.moveTo(i - 1, 256)
-      ctx.lineTo(i + 255, 0)
-      ctx.stroke()
-    }
-
-    tex.hasAlpha = true
-    tex.wrapU = Texture.WRAP_ADDRESSMODE
-    tex.wrapV = Texture.WRAP_ADDRESSMODE
-    tex.uScale = 4
-    tex.vScale = 3
-    tex.update()
-    return tex
-  }
-
-  private addIronFence(
-    scene: Scene,
-    frameParts: Mesh[],
-    chainParts: Mesh[],
-    x1: number,
-    z1: number,
-    x2: number,
-    z2: number,
-    height = 2.45,
-  ): void {
-    const dx = x2 - x1
-    const dz = z2 - z1
-    const totalLen = Math.hypot(dx, dz)
-    if (totalLen < 0.5) return
-
-    const bayLen = 3.2
-    const bays = Math.max(1, Math.round(totalLen / bayLen))
-    const rotY = Math.atan2(-dz, dx)
-
-    const addPost = (px: number, pz: number): void => {
-      const gy = this.getHeightAt(px, pz)
-      const bury = 0.75
-      this.addWorldBox(
-        scene,
-        frameParts,
-        'ironPost',
-        0.15,
-        height + bury,
-        0.15,
-        new Vector3(px, gy + (height - bury) * 0.5, pz),
-        rotY,
-      )
-      this.addWorldBox(
-        scene,
-        frameParts,
-        'ironBracket',
-        0.09,
-        0.46,
-        0.09,
-        new Vector3(px, gy + height + 0.16, pz),
-        rotY,
-        0.55,
-      )
-    }
-
-    for (let i = 0; i < bays; i++) {
-      const t0 = i / bays
-      const t1 = (i + 1) / bays
-      const ax = x1 + dx * t0
-      const az = z1 + dz * t0
-      const bx = x1 + dx * t1
-      const bz = z1 + dz * t1
-      const mx = (ax + bx) * 0.5
-      const mz = (az + bz) * 0.5
-      const segLen = Math.hypot(bx - ax, bz - az)
-      const midY = this.getHeightAt(mx, mz)
-
-      addPost(ax, az)
-
-      this.addWorldBox(
-        scene,
-        frameParts,
-        'ironCurb',
-        segLen + 0.08,
-        0.48,
-        0.2,
-        new Vector3(mx, midY + 0.04, mz),
-        rotY,
-      )
-      this.addWorldBox(
-        scene,
-        frameParts,
-        'ironMidPipe',
-        segLen + 0.08,
-        0.07,
-        0.08,
-        new Vector3(mx, midY + height * 0.52, mz),
-        rotY,
-      )
-      this.addWorldBox(
-        scene,
-        frameParts,
-        'ironTopPipe',
-        segLen + 0.08,
-        0.1,
-        0.1,
-        new Vector3(mx, midY + height - 0.06, mz),
-        rotY,
-      )
-
-      const panelH = height - 0.18
-      this.addWorldBox(
-        scene,
-        chainParts,
-        'ironChainPanel',
-        segLen + 0.06,
-        panelH,
-        0.08,
-        new Vector3(mx, midY + panelH * 0.5 + 0.12, mz),
-        rotY,
-      )
-    }
-
-    addPost(x2, z2)
-      }
-
-  /**
-   * Builds gap-free wooden stairs + raised sniper floor inside the watchtower
-   * so side walls sit at waist height (easy shooting over walls, zero falling).
-   */
-  private addWatchtowerStairs(scene: Scene, wood: Mesh[], wt: WatchtowerSpot): void {
-    const gy = this.getHeightAt(wt.x, wt.z)
-    const empty: Mesh[] = []
-    const ctx: BuildContext = {
-      scene,
-      walls: empty,
-      floors: empty,
-      roofs: empty,
-      wood,
-      origin: new Vector3(wt.x, gy, wt.z),
-      rotY: wt.rotY,
-    }
-
-    const basePlatformY = wt.targetHeight * 0.59
-    // Raise interior floor by +0.62m so watchtower side walls are waist-high for shooting
-    const sniperFloorY = basePlatformY + 0.62
-    const halfTower = wt.targetHeight * 0.18
-    const sx1 = -halfTower - 2.0
-    const sx2 = -halfTower - 0.05
-    const zStart = -7.2
-    const zEnd = 0.9
-    const steps = 26
-
-    const cos = Math.cos(wt.rotY)
-    const sin = Math.sin(wt.rotY)
-    const stairMidX = (sx1 + sx2) * 0.5
-    const startWorldX = wt.x + stairMidX * cos + zStart * sin
-    const startWorldZ = wt.z - stairMidX * sin + zStart * cos
-    const startLocalGroundY = Math.min(0, this.getHeightAt(startWorldX, startWorldZ) - gy)
-
-    // Wide overlapping steps right up to sniperFloorY
-    for (let i = 0; i < steps; i++) {
-      const t0 = i / steps
-      const t1 = (i + 1) / steps
-      const za = zStart + (zEnd - zStart) * t0
-      const zb = zStart + (zEnd - zStart) * t1
-      const z1 = Math.min(za, zb) - 0.05
-      const z2 = Math.max(za, zb) + 0.08
-      const sy2 = startLocalGroundY + (sniperFloorY - startLocalGroundY) * t1
-      const sy1 = i === 0 ? startLocalGroundY - 0.8 : Math.max(startLocalGroundY - 0.5, sy2 - 0.42)
-      this.addLocalBox(ctx, wood, sx1, sy1, z1, sx2, sy2, z2)
-
-      if (i % 4 === 0 || i === steps - 1) {
-        this.addLocalBox(ctx, wood, sx1, sy2, z1, sx1 + 0.14, sy2 + 1.0, z1 + 0.14)
-      }
-    }
-
-    // Seamless wide top bridge connecting stairs directly into watchtower interior (ZERO gap)
-    this.addLocalBox(
-      ctx,
-      wood,
-      sx1 - 0.05,
-      basePlatformY - 0.35,
-      zEnd - 0.15,
-      halfTower - 0.15,
-      sniperFloorY,
-      zEnd + 2.1,
-    )
-
-    // Raised full interior sniper deck inside the watchtower cabin
-    this.addLocalBox(
-      ctx,
-      wood,
-      -halfTower + 0.15,
-      basePlatformY - 0.2,
-      -halfTower + 0.15,
-      halfTower - 0.15,
-      sniperFloorY,
-      halfTower - 0.15,
-    )
-
-    // Protective guard rails around the top stair landing
-    this.addLocalBox(ctx, wood, sx1 - 0.05, sniperFloorY, zEnd + 1.96, sx1 + 0.12, sniperFloorY + 0.95, zEnd + 2.1)
-    this.addLocalBox(
-      ctx,
-      wood,
-      sx1 - 0.05,
-      sniperFloorY + 0.82,
-      zEnd + 1.96,
-      -halfTower + 0.2,
-      sniperFloorY + 0.95,
-      zEnd + 2.1,
-    )
-    this.addLocalBox(ctx, wood, sx1 - 0.05, sniperFloorY + 0.82, zEnd - 0.15, sx1 + 0.12, sniperFloorY + 0.95, zEnd + 2.1)
-
-    // Grounded support posts under the staircase
-    const postBottomY = startLocalGroundY - 2.2
-    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd + 1.75, sx1 + 0.25, sniperFloorY, zEnd + 2.05)
-    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, zEnd - 0.05, sx1 + 0.25, sniperFloorY, zEnd + 0.25)
-    const midZ = (zStart + zEnd) * 0.5
-    this.addLocalBox(ctx, wood, sx1 - 0.05, postBottomY, midZ - 0.15, sx1 + 0.25, sniperFloorY * 0.5, midZ + 0.15)
-  }
+       }
 
   private addWorldBox(
     scene: Scene,
@@ -633,7 +350,6 @@ export class BuildingSystem {
     const h4 = this.getHeightAt(x + hw, z + hd)
     const minCornerY = Math.min(hCenter, h1, h2, h3, h4)
     const maxCornerY = Math.max(hCenter, h1, h2, h3, h4)
-
     const gy = maxCornerY
     const plinthDepth = Math.max(3.0, gy - minCornerY + 2.4)
 
@@ -651,7 +367,6 @@ export class BuildingSystem {
     const f1Top = 3.35
 
     this.addLocalBox(ctx, floors, -hw - 0.15, -plinthDepth, -hd - 0.15, hw + 0.15, 0.2, hd + 0.15)
-
     this.addLocalBox(ctx, floors, -1.2, -plinthDepth, -hd - 0.65, 1.2, 0.0, -hd - 0.15)
     this.addLocalBox(ctx, floors, -1.2, -plinthDepth, -hd - 1.15, 1.2, -0.25, -hd - 0.65)
     this.addLocalBox(ctx, floors, -1.1, -plinthDepth, hd + 0.15, 1.1, 0.0, hd + 0.65)
@@ -663,7 +378,6 @@ export class BuildingSystem {
       { start: -1.0, end: 1.0, bottom: 0.2, top: 2.55 },
       { start: winX - 0.65, end: winX + 0.65, bottom: 1.05, top: 2.3 },
     ])
-
     this.addWallZ(ctx, hd - wt * 0.5, wt, -hw, hw, 0.2, f1Top, [
       { start: -winX - 0.65, end: -winX + 0.65, bottom: 1.05, top: 2.3 },
       { start: -0.9, end: 0.9, bottom: 0.2, top: 2.55 },
@@ -675,7 +389,6 @@ export class BuildingSystem {
       { start: -winZ - 0.6, end: -winZ + 0.6, bottom: 1.05, top: 2.3 },
       { start: winZ - 0.6, end: winZ + 0.6, bottom: 1.05, top: 2.3 },
     ])
-
     this.addWallX(ctx, hw - wt * 0.5, wt, -hd + wt, hd - wt, 0.2, f1Top, [
       { start: -winZ - 0.6, end: -winZ + 0.6, bottom: 1.05, top: 2.3 },
       { start: winZ - 0.6, end: winZ + 0.6, bottom: 1.05, top: 2.3 },
@@ -685,42 +398,31 @@ export class BuildingSystem {
     this.addWallX(ctx, partX, 0.2, -hd + wt, hd - wt, 0.2, f1Top, [
       { start: -0.8, end: 0.8, bottom: 0.2, top: 2.45 },
     ])
-
     this.addLocalBox(ctx, wood, -hw + 0.5, 0.2, -hd + 0.5, -hw + 1.45, 1.05, -hd + 1.45)
     this.addLocalBox(ctx, wood, partX - 1.1, 0.2, hd - 1.3, partX - 0.2, 0.95, hd - 0.45)
 
     let roofBaseY = f1Top
-
     if (floorCount >= 2) {
       const f2FloorY = 3.65
       const f2Top = 6.75
-
       const stairX1 = 0.75
       const stairX2 = 2.45
-      const stairZ1 = -hd * 0.44
-      const stairZ2 = hd * 0.44
-
-      const steps = 16
+      const stairZ1 = -hd * 0.48
+      const stairZ2 = hd * 0.48
+      const steps = 14
       for (let i = 0; i < steps; i++) {
         const t0 = i / steps
         const t1 = (i + 1) / steps
-        const sz1 = stairZ1 + (stairZ2 - stairZ1) * t0 - 0.03
-        const sz2 = stairZ1 + (stairZ2 - stairZ1) * t1 + 0.08
+        const sz1 = stairZ1 + (stairZ2 - stairZ1) * t0
+        const sz2 = stairZ1 + (stairZ2 - stairZ1) * t1 + 0.05
         const sy2 = 0.2 + (f2FloorY - 0.2) * t1
-        const sy1 = Math.max(0.2, sy2 - 0.34)
-        this.addLocalBox(ctx, wood, stairX1 - 0.06, sy1, sz1, stairX2 + 0.06, sy2, sz2)
+        this.addLocalBox(ctx, wood, stairX1, sy2 - 0.26, sz1, stairX2, sy2, sz2)
       }
-      this.addLocalBox(ctx, wood, stairX1 - 0.14, 0.2, stairZ1, stairX1 - 0.02, 1.1, stairZ1 + 0.22)
-      this.addLocalBox(ctx, wood, stairX2 + 0.02, 0.2, stairZ1, stairX2 + 0.14, 1.1, stairZ1 + 0.22)
-
-      this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.04, f2FloorY, hd)
-      this.addLocalBox(ctx, floors, stairX2 + 0.04, f1Top, -hd, hw, f2FloorY, hd)
-      this.addLocalBox(ctx, floors, stairX1 - 0.04, f1Top, -hd, stairX2 + 0.04, f2FloorY, stairZ1 - 0.06)
-      this.addLocalBox(ctx, floors, stairX1 - 0.04, f1Top, stairZ2 - 0.06, stairX2 + 0.04, f2FloorY, hd)
-
-      this.addLocalBox(ctx, wood, stairX1 - 0.14, f2FloorY, stairZ1 - 0.06, stairX1 - 0.02, f2FloorY + 0.9, stairZ2)
-      this.addLocalBox(ctx, wood, stairX2 + 0.02, f2FloorY, stairZ1 - 0.06, stairX2 + 0.14, f2FloorY + 0.9, stairZ2)
-      this.addLocalBox(ctx, wood, stairX1 - 0.14, f2FloorY, stairZ1 - 0.14, stairX2 + 0.14, f2FloorY + 0.9, stairZ1 - 0.02)
+      this.addLocalBox(ctx, wood, stairX1 - 0.1, 0.2, stairZ1, stairX1, 1.1, stairZ1 + 0.25)
+      this.addLocalBox(ctx, wood, stairX2, 0.2, stairZ1, stairX2 + 0.1, 1.1, stairZ1 + 0.25)
+      this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.05, f2FloorY, hd)
+      this.addLocalBox(ctx, floors, stairX2 + 0.05, f1Top, -hd, hw, f2FloorY, hd)
+      this.addLocalBox(ctx, floors, stairX1 - 0.05, f1Top, -hd, stairX2 + 0.05, f2FloorY, stairZ1 - 0.08)
 
       const balcZ = -hd - 1.4
       this.addLocalBox(ctx, floors, -hw * 0.78, f1Top, balcZ, hw * 0.78, f2FloorY, -hd)
@@ -733,32 +435,26 @@ export class BuildingSystem {
         { start: -0.9, end: 0.9, bottom: f2FloorY, top: f2FloorY + 2.35 },
         { start: winX - 0.6, end: winX + 0.6, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
       ])
-
       this.addWallZ(ctx, hd - wt * 0.5, wt, -hw, hw, f2FloorY, f2Top, [
         { start: -winX - 0.6, end: -winX + 0.6, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
         { start: winX - 0.6, end: winX + 0.6, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
       ])
-
       this.addWallX(ctx, -hw + wt * 0.5, wt, -hd + wt, hd - wt, f2FloorY, f2Top, [
         { start: -winZ - 0.55, end: -winZ + 0.55, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
         { start: winZ - 0.55, end: winZ + 0.55, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
       ])
-
       this.addWallX(ctx, hw - wt * 0.5, wt, -hd + wt, hd - wt, f2FloorY, f2Top, [
         { start: -winZ - 0.55, end: -winZ + 0.55, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
         { start: winZ - 0.55, end: winZ + 0.55, bottom: f2FloorY + 0.9, top: f2FloorY + 2.15 },
       ])
-
       this.addWallX(ctx, -0.5, 0.2, -hd + wt, hd - wt, f2FloorY, f2Top, [
         { start: -0.75, end: 0.75, bottom: f2FloorY, top: f2FloorY + 2.3 },
       ])
       this.addLocalBox(ctx, wood, -hw + 0.5, f2FloorY, hd - 1.4, -hw + 1.45, f2FloorY + 0.9, hd - 0.45)
-
       roofBaseY = f2Top
     }
 
     this.addLocalBox(ctx, roofs, -hw - 0.35, roofBaseY, -hd - 0.35, hw + 0.35, roofBaseY + 0.24, hd + 0.35)
-
     const roofOverhangW = w + 0.9
     const roofOverhangD = d * 0.62
     const slope = 0.35
@@ -838,31 +534,24 @@ export class BuildingSystem {
     floors: Mesh[],
     roofs: Mesh[],
     wood: Mesh[],
-    ironFences: Mesh[],
-    ironChains: Mesh[],
   ): void {
-    const houses: Array<{ x: number; z: number; w: number; d: number; floors: number; rot: number }> =
-      [
-        { x: 375, z: -28, w: 11, d: 8.5, floors: 2, rot: 0.05 },
-        { x: 405, z: -24, w: 9.5, d: 8, floors: 1, rot: -0.1 },
-        { x: 432, z: -30, w: 12, d: 9, floors: 2, rot: 0.0 },
-        { x: 378, z: 34, w: 10, d: 8, floors: 1, rot: 0.08 },
-        { x: 408, z: 38, w: 12, d: 9, floors: 2, rot: -0.05 },
-        { x: 438, z: 32, w: 9.5, d: 7.5, floors: 1, rot: 0.12 },
-        { x: 422, z: 65, w: 11, d: 8.5, floors: 2, rot: 1.55 },
-        { x: 386, z: -62, w: 10, d: 8, floors: 1, rot: 1.5 },
-      ]
-
+    const houses: Array<{ x: number; z: number; w: number; d: number; floors: number; rot: number }> = [
+      { x: 375, z: -28, w: 11, d: 8.5, floors: 2, rot: 0.05 },
+      { x: 405, z: -24, w: 9.5, d: 8, floors: 1, rot: -0.1 },
+      { x: 432, z: -30, w: 12, d: 9, floors: 2, rot: 0.0 },
+      { x: 378, z: 34, w: 10, d: 8, floors: 1, rot: 0.08 },
+      { x: 408, z: 38, w: 12, d: 9, floors: 2, rot: -0.05 },
+      { x: 438, z: 32, w: 9.5, d: 7.5, floors: 1, rot: 0.12 },
+      { x: 422, z: 65, w: 11, d: 8.5, floors: 2, rot: 1.55 },
+      { x: 386, z: -62, w: 10, d: 8, floors: 1, rot: 1.5 },
+    ]
     for (const h of houses) {
       this.addEnterableHouse(scene, walls, floors, roofs, wood, h.x, h.z, h.w, h.d, h.floors, h.rot)
     }
 
-    this.addIronFence(scene, ironFences, ironChains, 368, -46, 398, -46, 2.4)
-    this.addIronFence(scene, ironFences, ironChains, 412, -46, 444, -46, 2.4)
-    this.addIronFence(scene, ironFences, ironChains, 368, 52, 398, 52, 2.4)
-    this.addIronFence(scene, ironFences, ironChains, 412, 52, 444, 52, 2.4)
-
     const gy = this.getHeightAt(405, 0)
+    this.addWorldBox(scene, walls, 'villageWallN', 76, 3.0, 0.5, new Vector3(406, gy + 0.4, -46))
+    this.addWorldBox(scene, walls, 'villageWallS', 76, 3.0, 0.5, new Vector3(406, gy + 0.4, 52))
     this.addWorldBox(scene, wood, 'villageCrate1', 1.4, 1.4, 1.4, new Vector3(392, gy + 0.7, -14), 0.3)
     this.addWorldBox(scene, wood, 'villageCrate2', 1.2, 1.2, 1.2, new Vector3(418, gy + 0.6, 16), -0.2)
   }
@@ -891,7 +580,6 @@ export class BuildingSystem {
       { x: 14, z: 404, rot: 1.57, doubleStack: true },
       { x: 26, z: 404, rot: -1.57, doubleStack: false },
     ]
-
     for (const s of stacks) {
       this.addWalkInContainer(scene, containers, s.x, s.z, s.rot, true, 0)
       if (s.doubleStack) {
@@ -983,15 +671,12 @@ export class BuildingSystem {
     walls: Mesh[],
     roofs: Mesh[],
     wood: Mesh[],
-    ironFences: Mesh[],
-    ironChains: Mesh[],
   ): void {
     const gy = this.getHeightAt(0, 0)
-
-    this.addIronFence(scene, ironFences, ironChains, -38, -38, -9, -38, 2.55)
-    this.addIronFence(scene, ironFences, ironChains, 9, -38, 38, -38, 2.55)
-    this.addIronFence(scene, ironFences, ironChains, -38, 38, -9, 38, 2.55)
-    this.addIronFence(scene, ironFences, ironChains, 9, 38, 38, 38, 2.55)
+    this.addWorldBox(scene, walls, 'hqWallNW', 28, 3.0, 0.6, new Vector3(-24, gy + 0.9, -38))
+    this.addWorldBox(scene, walls, 'hqWallNE', 28, 3.0, 0.6, new Vector3(24, gy + 0.9, -38))
+    this.addWorldBox(scene, walls, 'hqWallSW', 28, 3.0, 0.6, new Vector3(-24, gy + 0.9, 38))
+    this.addWorldBox(scene, walls, 'hqWallSE', 28, 3.0, 0.6, new Vector3(24, gy + 0.9, 38))
 
     this.addWorldBox(scene, roofs, 'hqNorthGateRoof', 14, 0.5, 4.5, new Vector3(0, gy + 4.8, -38))
     this.addWorldBox(scene, walls, 'hqNGateP1', 0.7, 5.2, 0.7, new Vector3(-6.4, gy + 2.2, -39.6))
@@ -1008,5 +693,5 @@ export class BuildingSystem {
     this.addWorldBox(scene, wood, 'hqCrate1', 1.4, 1.4, 1.4, new Vector3(-14, gy + 0.7, -12), 0.25)
     this.addWorldBox(scene, wood, 'hqCrate2', 1.2, 1.2, 1.2, new Vector3(16, gy + 0.6, 14), -0.3)
   }
-                      }
-      
+         }
+          
