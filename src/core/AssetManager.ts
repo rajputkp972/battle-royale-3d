@@ -6,16 +6,16 @@ import {
   SceneLoader,
   TransformNode,
   Vector3,
+  VertexBuffer,
+  VertexData,
 } from '@babylonjs/core'
 import '@babylonjs/loaders/glTF'
 
 export interface ModelLoadOptions {
-  /** Desired height of the model in meters after normalization. */
   targetHeight: number
-  /** Fix metallic/roughness bug from FBX2glTF conversions. */
   fixPbrMaterials?: boolean
-  /** Switch foliage alpha blending to alpha test for mobile GPU speed. */
   useAlphaTestForFoliage?: boolean
+  keepOriginY?: boolean
 }
 
 interface CachedModel {
@@ -28,10 +28,6 @@ interface CachedModel {
 
 const sceneManagers = new WeakMap<Scene, AssetManager>()
 
-/**
- * Central place to load, normalize, and instantiate GLB assets once
- * per scene so mobile browsers reuse geometry & textures cleanly.
- */
 export class AssetManager {
   readonly assets: AssetsManager
   private readonly scene: Scene
@@ -76,6 +72,7 @@ export class AssetManager {
               if (mat.roughness === null || mat.roughness < 0.75) {
                 mat.roughness = 0.85
               }
+              mat.backFaceCulling = false
             }
             if (
               options.useAlphaTestForFoliage &&
@@ -104,6 +101,21 @@ export class AssetManager {
 
       for (const mesh of container.meshes) {
         if (mesh.getTotalVertices() === 0) continue
+
+        if (!mesh.isVerticesDataPresent(VertexBuffer.NormalKind)) {
+          const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
+          const indices = mesh.getIndices()
+          if (positions && indices) {
+            const normals: number[] = []
+            VertexData.ComputeNormals(positions, indices, normals)
+            mesh.setVerticesData(VertexBuffer.NormalKind, normals)
+          }
+        }
+
+        if (mesh.isVerticesDataPresent(VertexBuffer.ColorKind)) {
+          mesh.useVertexColors = true
+        }
+
         mesh.computeWorldMatrix(true)
         const bb = mesh.getBoundingInfo().boundingBox
         minX = Math.min(minX, bb.minimumWorld.x)
@@ -128,10 +140,6 @@ export class AssetManager {
     return promise
   }
 
-  /**
-   * Loads (or reuses cached) GLB model and places an instance at worldPosition
-   * with its bottom centered cleanly on the ground.
-   */
   async placeModel(
     folderUrl: string,
     fileName: string,
@@ -158,7 +166,7 @@ export class AssetManager {
       offsetNode.scaling.setAll(finalScale)
       offsetNode.position.set(
         -cached.centerX * finalScale,
-        -cached.bottomY * finalScale,
+        options.keepOriginY ? 0 : -cached.bottomY * finalScale,
         -cached.centerZ * finalScale,
       )
 
@@ -174,4 +182,5 @@ export class AssetManager {
       return null
     }
   }
-    }
+  }
+      
