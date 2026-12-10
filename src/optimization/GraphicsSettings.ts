@@ -22,9 +22,13 @@ export type QualityChangeListener = (quality: GraphicsQuality) => void
 
 /**
  * Manages the active graphics quality preset and applies it to the
- * Babylon.js engine via hardware scaling level. Designed to be cheap
- * to switch at runtime so presets can be cycled while testing on
- * Android Chrome.
+ * Babylon.js engine via hardware scaling level (render resolution).
+ *
+ * IMPORTANT: this class is the single owner of render resolution.
+ * No other file should call engine.setHardwareScalingLevel().
+ *
+ * Only visual quality changes between presets (resolution, shadows,
+ * effects). World objects, positions and collisions stay identical.
  */
 export class GraphicsSettings {
   private readonly engine: Engine
@@ -78,10 +82,10 @@ export class GraphicsSettings {
    */
   private applyScaling(): void {
     const preset = GraphicsPresets[this.quality]
-    const dpr = window.devicePixelRatio || 1
+    const rawDpr = window.devicePixelRatio
+    const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1
     const cappedDpr = Math.min(dpr, preset.maxDevicePixelRatio)
     const scaling = preset.hardwareScalingMultiplier / cappedDpr
     this.engine.setHardwareScalingLevel(scaling)
   }
 }
-  
