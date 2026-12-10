@@ -1,5 +1,14 @@
-import { Scalar } from '@babylonjs/core'
+import { Scalar, type AnimationGroup } from '@babylonjs/core'
 import type { CharacterRig } from './Character'
+
+/** How far the prone body is lifted above the ground (metres). Tune if it floats/sinks. */
+const PRONE_GROUND_LIFT = 0.06
+/** Forward pitch (radians) that lays the standing model flat for prone. */
+const PRONE_PITCH = 1.44
+/** Total airtime of a jump in seconds: 2 * jumpSpeed / gravity (7.4 and 20 in Movement.ts). */
+const JUMP_AIR_TIME = 0.74
+/** Seconds of the Mixamo jump clip skipped at takeoff (its ground wind-up crouch). */
+const JUMP_SKIP_SECONDS = 0.3
 
 export type CharacterAnimState =
   | 'idle'
@@ -21,6 +30,7 @@ export class CharacterAnimation {
   private currentState: CharacterAnimState = 'idle'
   private activeClipKey = ''
   private readonly clipWeights = new Map<string, number>()
+  private jumpRatio = 1.25
 
   constructor(rig: CharacterRig) {
     this.rig = rig
@@ -33,7 +43,9 @@ export class CharacterAnimation {
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
     const prevState = this.currentState
     this.currentState = state
-    this.rig.isProne = state === 'prone'
+    // NOTE: rig.isProne is intentionally never set to true. Character.ts used it to bend
+    // the spine/neck every frame without resetting, which made the upper body spin.
+    this.rig.isProne = false
 
     const glbAnims = this.rig.glbAnimations
     if (glbAnims && glbAnims.size > 0) {
@@ -81,7 +93,7 @@ export class CharacterAnimation {
       case 'jump':
         clipKey = 'jump'
         loop = false
-        speedRatio = 1.25
+        speedRatio = this.jumpRatio
         break
       case 'crouch':
         clipKey = 'crouch'
@@ -105,15 +117,25 @@ export class CharacterAnimation {
     const targetGroup = glbAnims.get(clipKey)
 
     if (targetGroup) {
+      let startFrame = targetGroup.from
+
+      if (enteringJump) {
+        // Skip the ground wind-up of the clip and stretch the rest to fit the real airtime
+        const fps = this.getClipFps(targetGroup)
+        const clipSeconds = (targetGroup.to - targetGroup.from) / fps
+        const skipSeconds =
+          clipSeconds > 0.9 ? Math.min(JUMP_SKIP_SECONDS, clipSeconds * 0.3) : 0
+        startFrame = targetGroup.from + skipSeconds * fps
+        const usableSeconds = (targetGroup.to - startFrame) / fps
+        this.jumpRatio = Scalar.Clamp(usableSeconds / JUMP_AIR_TIME, 0.8, 2.2)
+        speedRatio = this.jumpRatio
+      }
+
       targetGroup.speedRatio = speedRatio
       if (!targetGroup.isPlaying || enteringJump) {
         if (enteringJump) {
           targetGroup.reset()
         }
-        // Skip Mixamo's 0.35s ground wind-up crouch on Jump so takeoff is instant
-        const startFrame = enteringJump
-          ? Math.min(targetGroup.from + 0.36, targetGroup.to * 0.2)
-          : targetGroup.from
         targetGroup.start(loop, speedRatio, startFrame, targetGroup.to, false)
       }
       this.activeClipKey = clipKey
@@ -144,12 +166,10 @@ export class CharacterAnimation {
       let targetRoll = 0
 
       if (state === 'prone') {
-        targetY = 0.20
-        targetPitch = 1.44
-        if (isMoving) {
-          this.cycle += dt * 6.5
-          targetRoll = Math.sin(this.cycle) * 0.08
-        }
+        // Lay flat on the ground. No side roll here: with the body pitched flat,
+        // a roll turns into a left-right swing of the whole body around the feet.
+        targetY = PRONE_GROUND_LIFT
+        targetPitch = PRONE_PITCH
       } else if (state === 'crouch' && isMoving) {
         this.cycle += dt * 7.5
         targetY = Math.abs(Math.sin(this.cycle)) * 0.04
@@ -160,6 +180,11 @@ export class CharacterAnimation {
       visual.rotation.x = Scalar.Lerp(visual.rotation.x, targetPitch, posBlend)
       visual.rotation.z = Scalar.Lerp(visual.rotation.z, targetRoll, posBlend)
     }
+    }
+    /** Frames-per-second of an animation group (glTF clips are usually 60). */
+  private getClipFps(group: AnimationGroup): number {
+    const fps = group.targetedAnimations[0]?.animation.framePerSecond
+    return fps && fps > 0 ? fps : 60
   }
 
   private updateProceduralFallback(
@@ -285,5 +310,4 @@ export class CharacterAnimation {
     this.rig.leftArmPivot.rotation.x = Scalar.Lerp(this.rig.leftArmPivot.rotation.x, leftArmX, blend)
     this.rig.rightArmPivot.rotation.x = Scalar.Lerp(this.rig.rightArmPivot.rotation.x, rightArmX, blend)
   }
-        }
-            
+}
