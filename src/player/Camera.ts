@@ -1,8 +1,8 @@
 import { AbstractMesh, ArcRotateCamera, Ray, Scalar, Scene, Vector3 } from '@babylonjs/core'
 
 /**
- * Over-the-shoulder Third-Person Camera with wall/terrain collision
- * plus a built-in SKY (Drone / Full-Map) toggle for aerial screenshots.
+ * Over-the-shoulder Third-Person Camera with smooth player follow
+ * and automatic wall, bridge, and terrain-slope collision prevention.
  */
 export class Camera {
   readonly camera: ArcRotateCamera
@@ -14,12 +14,20 @@ export class Camera {
   private readonly desiredRadius = 5.4
   private readonly minCollisionRadius = 0.55
   private readonly shoulderOffset = 0.42
+  /** Extra gap kept between the camera and a wall (metres). */
+  private readonly wallGap = 0.45
+  /** Sideways spacing of the extra boom rays so the camera cannot clip wall corners. */
+  private readonly boomSpread = 0.25
   private readonly smoothTarget = new Vector3(0, 2, 0)
   private hasInitializedTarget = false
 
-  private skyMode = false
-  private savedFogMode = Scene.FOGMODE_EXP2
-  private skyUi: HTMLDivElement | null = null
+  // Re-used objects: nothing is allocated per frame
+  private readonly shoulderRay = new Ray(new Vector3(), new Vector3(), 1)
+  private readonly boomRay = new Ray(new Vector3(), new Vector3(), 1)
+  private readonly centerOrigin = new Vector3()
+  private readonly dir = new Vector3()
+  private readonly blockerPredicate = (mesh: AbstractMesh): boolean =>
+    this.isCameraBlocker(mesh)
 
   constructor(scene: Scene) {
     this.scene = scene
@@ -31,10 +39,6 @@ export class Camera {
       new Vector3(0, 2, 0),
       scene,
     )
-    this.applyNormalCameraSettings()
-  }
-
-  private applyNormalCameraSettings(): void {
     this.camera.minZ = 0.15
     this.camera.maxZ = 1800
     this.camera.lowerRadiusLimit = this.minCollisionRadius
@@ -42,8 +46,8 @@ export class Camera {
     this.camera.lowerBetaLimit = 0.38
     this.camera.upperBetaLimit = Math.PI / 2 + 0.12
     this.camera.panningSensibility = 0
-    this.camera.wheelPrecision = 9999
-    this.camera.pinchPrecision = 9999
+    this.camera.wheelPrecision = 9999 // keep stable TPS distance
+    this.camera.pinchPrecision = 9999 // avoid accidental mobile pinch zoom
     this.camera.angularSensibilityX = 520
     this.camera.angularSensibilityY = 560
     this.camera.inertia = 0.72
@@ -60,93 +64,9 @@ export class Camera {
 
   attachControl(canvas: HTMLCanvasElement): void {
     this.camera.attachControl(canvas, true)
-    this.createSkyButton()
   }
 
-  private createSkyButton(): void {
-    if (this.skyUi) return
-
-    const wrap = document.createElement('div')
-    wrap.style.cssText =
-      'position:fixed;top:56px;right:12px;z-index:45;display:flex;flex-direction:column;align-items:flex-end;gap:6px;user-select:none;-webkit-user-select:none;'
-
-    const makeBtn = (label: string, bg: string): HTMLButtonElement => {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.textContent = label
-      b.style.cssText =
-        `padding:7px 11px;border-radius:10px;border:1px solid rgba(255,255,255,0.32);background:${bg};color:#fff;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;`
-      return b
-    }
-
-    const skyBtn = makeBtn('SKY VIEW', 'rgba(15,24,34,0.68)')
-    const subRow = document.createElement('div')
-    subRow.style.cssText = 'display:none;gap:5px;'
-
-    const mapBtn = makeBtn('FULL MAP', 'rgba(30,130,210,0.78)')
-    const zoomInBtn = makeBtn('+', 'rgba(15,24,34,0.72)')
-    const zoomOutBtn = makeBtn('-', 'rgba(15,24,34,0.72)')
-
-    mapBtn.addEventListener('click', () => {
-      if (!this.skyMode) return
-      this.camera.target.set(0, 10, 0)
-      this.camera.alpha = -Math.PI / 2
-      this.camera.beta = 0.04
-      this.camera.radius = 780
-    })
-
-    zoomInBtn.addEventListener('click', () => {
-      if (!this.skyMode) return
-      this.camera.radius = Math.max(30, this.camera.radius * 0.72)
-    })
-
-    zoomOutBtn.addEventListener('click', () => {
-      if (!this.skyMode) return
-      this.camera.radius = Math.min(1100, this.camera.radius * 1.35)
-    })
-
-    skyBtn.addEventListener('click', () => {
-      this.skyMode = !this.skyMode
-      if (this.skyMode) {
-        this.savedFogMode = this.scene.fogMode
-        this.scene.fogMode = Scene.FOGMODE_NONE
-        this.camera.minZ = 1.0
-        this.camera.maxZ = 3200
-        this.camera.lowerRadiusLimit = 25
-        this.camera.upperRadiusLimit = 1150
-        this.camera.lowerBetaLimit = 0.03
-        this.camera.upperBetaLimit = Math.PI / 2 - 0.05
-        this.camera.panningSensibility = 45
-        this.camera.wheelPrecision = 2
-        this.camera.pinchPrecision = 16
-        this.camera.target.set(0, 10, 0)
-        this.camera.alpha = -Math.PI / 2
-        this.camera.beta = 0.45
-        this.camera.radius = 520
-        skyBtn.textContent = 'EXIT SKY'
-        skyBtn.style.background = 'rgba(215,65,55,0.85)'
-        subRow.style.display = 'flex'
-      } else {
-        this.scene.fogMode = this.savedFogMode
-        this.applyNormalCameraSettings()
-        this.camera.beta = 1.22
-        this.camera.radius = this.desiredRadius
-        this.hasInitializedTarget = false
-        skyBtn.textContent = 'SKY VIEW'
-        skyBtn.style.background = 'rgba(15,24,34,0.68)'
-        subRow.style.display = 'none'
-      }
-    })
-
-    subRow.appendChild(mapBtn)
-    subRow.appendChild(zoomInBtn)
-    subRow.appendChild(zoomOutBtn)
-    wrap.appendChild(skyBtn)
-    wrap.appendChild(subRow)
-    document.body.appendChild(wrap)
-    this.skyUi = wrap
-  }
-
+  /** Horizontal forward and right unit vectors based on current camera yaw. */
   getHorizontalBasis(): {
     forwardX: number
     forwardZ: number
@@ -160,21 +80,31 @@ export class Camera {
     return { forwardX, forwardZ, rightX, rightZ }
   }
 
+  /** Distance to the nearest blocker along the boom, or Infinity if clear. */
+  private boomDistance(ox: number, oy: number, oz: number, length: number): number {
+    this.boomRay.origin.set(ox, oy, oz)
+    this.boomRay.direction.copyFrom(this.dir)
+    this.boomRay.length = length
+    const hit = this.scene.pickWithRay(this.boomRay, this.blockerPredicate)
+    if (hit && hit.hit && hit.distance > 0.05) return hit.distance
+    return Number.POSITIVE_INFINITY
+  }
+
+  /** Call once per frame after player movement updates. */
   update(dt: number): void {
-    if (this.skyMode || !this.followPos) return
+    if (!this.followPos) return
 
     const pos = this.followPos()
     const heightOffset = this.followHeightOffset ? this.followHeightOffset() : 1.55
     const basis = this.getHorizontalBasis()
 
-    const centerOrigin = new Vector3(pos.x, pos.y + heightOffset, pos.z)
+    // Check right-shoulder clearance from player center so target never enters a wall
+    this.centerOrigin.set(pos.x, pos.y + heightOffset, pos.z)
     let safeShoulder = this.shoulderOffset
-    const shoulderRay = new Ray(
-      centerOrigin,
-      new Vector3(basis.rightX, 0, basis.rightZ),
-      this.shoulderOffset + 0.2,
-    )
-    const shoulderHit = this.scene.pickWithRay(shoulderRay, (mesh) => this.isCameraBlocker(mesh))
+    this.shoulderRay.origin.copyFrom(this.centerOrigin)
+    this.shoulderRay.direction.set(basis.rightX, 0, basis.rightZ)
+    this.shoulderRay.length = this.shoulderOffset + 0.2
+    const shoulderHit = this.scene.pickWithRay(this.shoulderRay, this.blockerPredicate)
     if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.05) {
       safeShoulder = Math.max(0, shoulderHit.distance - 0.2)
     }
@@ -195,30 +125,38 @@ export class Camera {
 
     this.camera.target.copyFrom(this.smoothTarget)
 
+    // Direction from target toward camera position
     const sinB = Math.sin(this.camera.beta)
     const cosB = Math.cos(this.camera.beta)
-    const dir = new Vector3(
-      sinB * Math.cos(this.camera.alpha),
-      cosB,
-      sinB * Math.sin(this.camera.alpha),
-    ).normalize()
+    this.dir
+      .set(sinB * Math.cos(this.camera.alpha), cosB, sinB * Math.sin(this.camera.alpha))
+      .normalize()
 
     let targetRadius = this.desiredRadius
 
-    const ray = new Ray(this.smoothTarget, dir, this.desiredRadius + 0.25)
-    const hit = this.scene.pickWithRay(ray, (mesh) => this.isCameraBlocker(mesh))
-    if (hit && hit.hit && hit.distance > 0.05) {
-      targetRadius = Math.max(this.minCollisionRadius, hit.distance - 0.32)
+    // Wall, bridge, and structure collision: centre ray plus two side rays (no corner clipping)
+    const t = this.smoothTarget
+    const len = this.desiredRadius + 0.25
+    const sx = basis.rightX * this.boomSpread
+    const sz = basis.rightZ * this.boomSpread
+    const nearest = Math.min(
+      this.boomDistance(t.x, t.y, t.z, len),
+      this.boomDistance(t.x + sx, t.y, t.z + sz, len),
+      this.boomDistance(t.x - sx, t.y, t.z - sz, len),
+    )
+    if (nearest !== Number.POSITIVE_INFINITY) {
+      targetRadius = Math.max(this.minCollisionRadius, nearest - this.wallGap)
     }
 
+    // Prevent camera from dipping under hills or terrain slopes (works even when looking slightly down/up)
     if (this.getHeightAt) {
       const minClearance = 0.52
       const steps = 4
       for (let i = 1; i <= steps; i++) {
         const testDist = (targetRadius * i) / steps
-        const camX = this.smoothTarget.x + dir.x * testDist
-        const camZ = this.smoothTarget.z + dir.z * testDist
-        const camY = this.smoothTarget.y + dir.y * testDist
+        const camX = t.x + this.dir.x * testDist
+        const camZ = t.z + this.dir.z * testDist
+        const camY = t.y + this.dir.y * testDist
         const groundY = this.getHeightAt(camX, camZ)
 
         if (camY < groundY + minClearance) {
@@ -228,6 +166,7 @@ export class Camera {
       }
     }
 
+    // Snap in quickly when blocked to prevent wall/ground flashes; ease out smoothly when clear
     if (targetRadius < this.camera.radius) {
       this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * 35))
       if (this.camera.radius - targetRadius < 0.08) {
@@ -238,10 +177,12 @@ export class Camera {
     }
   }
 
+  /** Walls, buildings and props block the camera. Terrain is handled by the height check above. */
   private isCameraBlocker(mesh: AbstractMesh): boolean {
     if (!mesh.isPickable || !mesh.isEnabled() || !mesh.isVisible) return false
     const name = mesh.name.toLowerCase()
     if (
+      name === 'terrain' ||
       name.includes('water') ||
       name.includes('cloud') ||
       name.includes('sky') ||
@@ -255,11 +196,6 @@ export class Camera {
   }
 
   dispose(): void {
-    if (this.skyUi) {
-      this.skyUi.remove()
-      this.skyUi = null
-    }
     this.camera.dispose()
   }
-      }
-    
+}
