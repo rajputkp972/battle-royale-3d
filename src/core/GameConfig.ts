@@ -16,11 +16,19 @@ export interface GraphicsPreset {
 /**
  * Graphics presets. `low` favors Android Chrome / weak mobile GPUs,
  * `medium` is the desktop baseline, `high` enables full-resolution rendering.
+ *
+ * Render resolution = screen size x maxDevicePixelRatio / multiplier.
+ * Example on a phone with pixel ratio 2:
+ *   low    -> 1.25x  (about 62% of native, soft but not blurry)
+ *   medium -> 1.5x   (about 75% of native)
+ *   high   -> 2.0x   (full native sharpness)
+ * To make LOW sharper, raise low.maxDevicePixelRatio (max 2.0).
+ * To make LOW faster, lower it (min 1.0).
  */
 export const GraphicsPresets: Record<GraphicsQuality, GraphicsPreset> = {
   low: {
-    maxDevicePixelRatio: 1.0,
-    hardwareScalingMultiplier: 1.25,
+    maxDevicePixelRatio: 1.25,
+    hardwareScalingMultiplier: 1.0,
     shadowsEnabled: false,
     targetFps: 30,
   },
