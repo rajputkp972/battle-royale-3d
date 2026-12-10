@@ -8,6 +8,7 @@ import {
   VertexBuffer,
 } from '@babylonjs/core'
 import { getMountainElevation } from './Mountains'
+import { BUILDING_PADS } from './BuildingPads'
 
 /** Total island size in meters (1300 × 1300, 5×5 chunk plan). */
 export const TERRAIN_SIZE = 1300
@@ -15,8 +16,12 @@ export const TERRAIN_SIZE = 1300
 /** Side length of one chunk in meters (260 × 5 = 1300). */
 export const CHUNK_SIZE = 260
 
-/** Subdivisions per axis. 128 keeps the mesh mobile-friendly. */
-const TERRAIN_SUBDIVISIONS = 128
+/**
+ * Subdivisions per axis. 256 gives a ~5 m grid: fine enough for flat building pads and a
+ * smooth river bank. The ground is no longer ray-tested (see getHeightAt), so the extra
+ * triangles cost almost nothing on the CPU.
+ */
+const TERRAIN_SUBDIVISIONS = 256
 
 /** Shared curved centerline of the east river (matches roads, trees, and water). */
 export function getRiverCenterX(z: number): number {
@@ -26,14 +31,50 @@ export function getRiverCenterX(z: number): number {
 export class TerrainSystem {
   readonly scene: Scene
   private readonly mesh: Mesh
+  private readonly cellSize = TERRAIN_SIZE / TERRAIN_SUBDIVISIONS
+  private heightGrid: Float32Array = new Float32Array(0)
+  private cellDiagonal: Uint8Array = new Uint8Array(0)
 
   constructor(scene: Scene) {
     this.scene = scene
     this.mesh = this.createTerrainMesh()
   }
 
+  /**
+   * Ground height at (x, z), read from the exact same triangles that are drawn on screen,
+   * so characters, buildings, trees and grass always touch the visible ground.
+   */
   getHeightAt(x: number, z: number): number {
-    return terrainHeight(x, z)
+    const half = TERRAIN_SIZE / 2
+    if (x <= -half || x >= half || z <= -half || z >= half || this.heightGrid.length === 0) {
+      return terrainHeight(x, z)
+    }
+
+    const n = TERRAIN_SUBDIVISIONS
+    const stride = n + 1
+    const fx = (x + half) / this.cellSize
+    const fz = (z + half) / this.cellSize
+    const i = Math.min(n - 1, Math.max(0, Math.floor(fx)))
+    const j = Math.min(n - 1, Math.max(0, Math.floor(fz)))
+    const u = fx - i
+    const v = fz - j
+
+    const g = this.heightGrid
+    const h00 = g[j * stride + i] ?? 0
+    const h10 = g[j * stride + i + 1] ?? 0
+    const h01 = g[(j + 1) * stride + i] ?? 0
+    const h11 = g[(j + 1) * stride + i + 1] ?? 0
+
+    if ((this.cellDiagonal[j * n + i] ?? 0) === 0) {
+      // Diagonal runs from (0,0) to (1,1)
+      return u >= v
+        ? h00 + (h10 - h00) * u + (h11 - h10) * v
+        : h00 + (h01 - h00) * v + (h11 - h01) * u
+    }
+    // Diagonal runs from (1,0) to (0,1)
+    return u + v <= 1
+      ? h00 + (h10 - h00) * u + (h01 - h00) * v
+      : h11 + (h10 - h11) * (1 - v) + (h01 - h11) * (1 - u)
   }
 
   getMesh(): Mesh {
@@ -56,8 +97,11 @@ export class TerrainSystem {
       this.scene,
     )
     mesh.receiveShadows = true
+    // Player / camera heights come from getHeightAt(), so the ground is never ray-tested.
+    mesh.isPickable = false
 
     this.applyHeights(mesh)
+    this.buildHeightLookup(mesh)
     this.applyVertexColors(mesh)
 
     const material = new StandardMaterial('terrainMat', this.scene)
@@ -73,8 +117,8 @@ export class TerrainSystem {
     if (!positions) return
 
     for (let i = 0; i < positions.length; i += 3) {
-      const x = positions[i]
-      const z = positions[i + 2]
+      const x = positions[i] ?? 0
+      const z = positions[i + 2] ?? 0
       positions[i + 1] = terrainHeight(x, z)
     }
 
@@ -88,10 +132,70 @@ export class TerrainSystem {
     mesh.updateVerticesData(VertexBuffer.NormalKind, normals as unknown as number[])
   }
 
-  private applyVertexColors(mesh: Mesh): void {
+  /**
+   * Stores the vertex heights in a regular grid and remembers which way each grid cell is
+   * split into two triangles, so getHeightAt() can reproduce the drawn surface exactly.
+   */
+  private buildHeightLookup(mesh: Mesh): void {
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
+    const indices = mesh.getIndices()
+    if (!positions || !indices) return
+
+    const n = TERRAIN_SUBDIVISIONS
+    const stride = n + 1
+    const half = TERRAIN_SIZE / 2
+    const count = positions.length / 3
+
+    const vi = new Int16Array(count)
+    const vj = new Int16Array(count)
+    const grid = new Float32Array(stride * stride)
+
+    for (let k = 0; k < count; k++) {
+      const x = positions[k * 3] ?? 0
+      const y = positions[k * 3 + 1] ?? 0
+      const z = positions[k * 3 + 2] ?? 0
+      const i = Math.round((x + half) / this.cellSize)
+      const j = Math.round((z + half) / this.cellSize)
+      vi[k] = i
+      vj[k] = j
+      grid[j * stride + i] = y
+    }
+
+    const diagonal = new Uint8Array(n * n)
+    for (let t = 0; t + 2 < indices.length; t += 3) {
+      const a = indices[t] ?? 0
+      const b = indices[t + 1] ?? 0
+      const c = indices[t + 2] ?? 0
+      const ai = vi[a] ?? 0
+      const bi = vi[b] ?? 0
+      const ci = vi[c] ?? 0
+      const aj = vj[a] ?? 0
+      const bj = vj[b] ?? 0
+      const cj = vj[c] ?? 0
+      const i0 = Math.min(ai, bi, ci)
+      const j0 = Math.min(aj, bj, cj)
+      const has00 =
+        (ai === i0 && aj === j0) || (bi === i0 && bj === j0) || (ci === i0 && cj === j0)
+      const has11 =
+        (ai === i0 + 1 && aj === j0 + 1) ||
+        (bi === i0 + 1 && bj === j0 + 1) ||
+        (ci === i0 + 1 && cj === j0 + 1)
+      if (i0 >= 0 && i0 < n && j0 >= 0 && j0 < n) {
+        diagonal[j0 * n + i0] = has00 && has11 ? 0 : 1
+      }
+    }
+
+    this.heightGrid = grid
+    this.cellDiagonal = diagonal
+  }
+    private applyVertexColors(mesh: Mesh): void {
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
     if (!positions) return
 
+    const n = TERRAIN_SUBDIVISIONS
+    const stride = n + 1
+    const half = TERRAIN_SIZE / 2
+    const grid = this.heightGrid
     const vertexCount = positions.length / 3
     const colors = new Float32Array(vertexCount * 4)
 
@@ -102,18 +206,26 @@ export class TerrainSystem {
     const rock = new Color3(0.52, 0.47, 0.42)
     const slate = new Color3(0.4, 0.39, 0.4)
 
-    for (let i = 0; i < vertexCount; i++) {
-      const x = positions[i * 3]
-      const y = positions[i * 3 + 1]
-      const z = positions[i * 3 + 2]
+    for (let k = 0; k < vertexCount; k++) {
+      const x = positions[k * 3] ?? 0
+      const y = positions[k * 3 + 1] ?? 0
+      const z = positions[k * 3 + 2] ?? 0
       const dist = Math.hypot(x, z)
 
-      const s = 6
-      const hL = terrainHeight(x - s, z)
-      const hR = terrainHeight(x + s, z)
-      const hD = terrainHeight(x, z - s)
-      const hU = terrainHeight(x, z + s)
-      const grad = (Math.abs(hR - hL) + Math.abs(hU - hD)) / (2 * s)
+      // Slope from the neighbouring grid heights (no extra terrain calls)
+      const i = Math.round((x + half) / this.cellSize)
+      const j = Math.round((z + half) / this.cellSize)
+      const iL = Math.max(i - 1, 0)
+      const iR = Math.min(i + 1, n)
+      const jD = Math.max(j - 1, 0)
+      const jU = Math.min(j + 1, n)
+      const hL = grid[j * stride + iL] ?? y
+      const hR = grid[j * stride + iR] ?? y
+      const hD = grid[jD * stride + i] ?? y
+      const hU = grid[jU * stride + i] ?? y
+      const gradX = Math.abs(hR - hL) / (Math.max(iR - iL, 1) * this.cellSize)
+      const gradZ = Math.abs(hU - hD) / (Math.max(jU - jD, 1) * this.cellSize)
+      const grad = (gradX + gradZ) / 2
       const slopeFactor = Math.min(grad / 0.55, 1)
 
       const patch = valueNoise(x * 0.015, z * 0.015)
@@ -133,10 +245,10 @@ export class TerrainSystem {
       const highAlt = clamp01(inverseLerp(22, 40, y))
       final = blend(final, slate, highAlt)
 
-      colors[i * 4] = final.r
-      colors[i * 4 + 1] = final.g
-      colors[i * 4 + 2] = final.b
-      colors[i * 4 + 3] = 1
+      colors[k * 4] = final.r
+      colors[k * 4 + 1] = final.g
+      colors[k * 4 + 2] = final.b
+      colors[k * 4 + 3] = 1
     }
 
     mesh.setVerticesData(VertexBuffer.ColorKind, colors as unknown as number[], true)
@@ -201,9 +313,9 @@ function blend(a: Color3, b: Color3, t: number): Color3 {
     a.g + (b.g - a.g) * tt,
     a.b + (b.b - a.b) * tt,
   )
-}
-
-export function terrainHeight(x: number, z: number): number {
+      }
+/** Natural ground before building pads, river and island edge are applied. */
+function landHeight(x: number, z: number): number {
   const dist = Math.sqrt(x * x + z * z)
 
   const nx = x * 0.0035
@@ -220,14 +332,91 @@ export function terrainHeight(x: number, z: number): number {
     h = h + (plateauCenter - h) * (1 - t)
   }
 
-  const afX = x + 380
-  const afZ = z - 380
+  // North-west airfield: flat ground under the runway and its two houses (runway runs from
+  // (-325,-328) to (-205,-298); this used to be flattened at the wrong place by mistake).
+  const afX = x + 265
+  const afZ = z + 300
   const afDist = Math.sqrt(afX * afX + afZ * afZ)
-  const afRadius = 120
-  if (afDist < afRadius + 40) {
-    const t = smoothstep(clamp01((afDist - afRadius) / 40))
+  const afRadius = 85
+  const afFalloff = 45
+  if (afDist < afRadius + afFalloff) {
+    const t = smoothstep(clamp01((afDist - afRadius) / afFalloff))
     h = h + (3.5 - h) * (1 - t)
   }
+
+  return h
+}
+
+interface PreparedPad {
+  x: number
+  z: number
+  cos: number
+  sin: number
+  hx: number
+  hz: number
+  margin: number
+  reach2: number
+  height: number
+}
+
+let preparedPads: PreparedPad[] | null = null
+
+function getPreparedPads(): PreparedPad[] {
+  if (preparedPads) return preparedPads
+  preparedPads = BUILDING_PADS.map((p) => {
+    const reach = Math.hypot(p.hx, p.hz) + p.margin
+    return {
+      x: p.x,
+      z: p.z,
+      cos: Math.cos(p.rot),
+      sin: Math.sin(p.rot),
+      hx: p.hx,
+      hz: p.hz,
+      margin: p.margin,
+      reach2: reach * reach,
+      height: landHeight(p.refX ?? p.x, p.refZ ?? p.z),
+    }
+  })
+  return preparedPads
+}
+
+/** Flattens the ground under buildings. Overlapping pads are blended smoothly. */
+function applyBuildingPads(x: number, z: number, h: number): number {
+  let weightMax = 0
+  let weightSum = 0
+  let heightSum = 0
+
+  for (const p of getPreparedPads()) {
+    const dx = x - p.x
+    const dz = z - p.z
+    if (dx * dx + dz * dz > p.reach2) continue
+
+    // Position in the building's own rotated axes
+    const lx = Math.abs(dx * p.cos - dz * p.sin)
+    const lz = Math.abs(dx * p.sin + dz * p.cos)
+    const ex = Math.max(0, lx - p.hx)
+    const ez = Math.max(0, lz - p.hz)
+    const dist = Math.sqrt(ex * ex + ez * ez)
+    if (dist >= p.margin) continue
+
+    const w = 1 - smoothstep(dist / p.margin)
+    // Strongest pad dominates (w^4) so a building's own pad stays flat even when another pad
+    // overlaps its blend zone.
+    const w2 = w * w
+    const w4 = w2 * w2
+    weightSum += w4
+    heightSum += w4 * p.height
+    if (w > weightMax) weightMax = w
+  }
+
+  if (weightSum <= 0) return h
+  return h + (heightSum / weightSum - h) * weightMax
+}
+
+export function terrainHeight(x: number, z: number): number {
+  const dist = Math.sqrt(x * x + z * z)
+
+  let h = applyBuildingPads(x, z, landHeight(x, z))
 
   // Waist-deep curved East River channel: bed at -0.75m, water at +0.20m => 0.95m deep (exact waist height)
   const riverX = getRiverCenterX(z)
