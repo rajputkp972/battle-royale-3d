@@ -19,7 +19,9 @@ export class Game {
   private readonly performanceMonitor: PerformanceMonitor
 
   constructor(canvas: HTMLCanvasElement) {
-    // 4th arg `true` enables native devicePixelRatio for sharp mobile rendering
+    // 4th arg `true` lets the engine start with the device pixel ratio.
+    // GraphicsSettings then takes over and sets the real resolution
+    // for the active quality preset (LOW / MEDIUM / HIGH).
     this.engine = new Engine(canvas, true, { ...GameConfig.engine }, true)
 
     const scene = new Scene(this.engine)
@@ -30,23 +32,24 @@ export class Game {
       GameConfig.scene.clearColor.a,
     )
 
+    // GraphicsSettings is the ONLY place that controls render resolution.
     this.graphics = new GraphicsSettings(this.engine)
 
     this.sceneManager = new SceneManager(scene)
-    this.assetManager = new AssetManager(scene)
+    // Share the same asset cache that BuildingSystem / TreeSystem use
+    // (previously a second, unused AssetManager was created here).
+    this.assetManager = AssetManager.forScene(scene)
     this.world = new World(scene)
 
     this.world.build()
     this.world.attachCamera(canvas)
 
-    // Apply the active preset (shadows + vegetation density) on startup,
+    // Apply the active preset (shadows + visual settings) on startup,
     // then keep everything in sync whenever the user cycles quality.
     this.world.applyGraphicsQuality(this.graphics.getQuality())
-    this.applySharpResolution()
 
     this.graphics.onQualityChange(() => {
       this.world.applyGraphicsQuality(this.graphics.getQuality())
-      this.applySharpResolution()
     })
 
     this.performanceMonitor = new PerformanceMonitor(
@@ -57,12 +60,6 @@ export class Game {
 
     this.startRenderLoop()
     this.attachResizeHandler()
-  }
-
-  /** Forces crisp HD pixel density (up to 2x DPR) on mobile screens. */
-  private applySharpResolution(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    this.engine.setHardwareScalingLevel(1 / dpr)
   }
 
   private startRenderLoop(): void {
@@ -76,7 +73,6 @@ export class Game {
     window.addEventListener('resize', () => {
       this.engine.resize()
       this.graphics.onResize()
-      this.applySharpResolution()
     })
   }
 }
