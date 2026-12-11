@@ -17,7 +17,7 @@ export class Camera {
   /** Extra gap kept between the camera and a wall (metres). */
   private readonly wallGap = 0.45
   /** Sideways spacing of the extra boom rays so the camera cannot clip wall corners. */
-  private readonly boomSpread = 0.25
+  private readonly boomSpread = 0.34
   private readonly smoothTarget = new Vector3(0, 2, 0)
   private hasInitializedTarget = false
 
@@ -134,18 +134,28 @@ export class Camera {
 
     let targetRadius = this.desiredRadius
 
-    // Wall, bridge, and structure collision: centre ray plus two side rays (no corner clipping)
+    // Wall, bridge, and structure collision: centre ray, two inner side rays and two
+    // outer side rays — five rays total, so a thick wall or boulder can never slip
+    // between the rays and let the camera clip inside.
     const t = this.smoothTarget
     const len = this.desiredRadius + 0.25
-    const sx = basis.rightX * this.boomSpread
-    const sz = basis.rightZ * this.boomSpread
+    const inner = this.boomSpread
+    const outer = this.boomSpread * 2.2
     const nearest = Math.min(
       this.boomDistance(t.x, t.y, t.z, len),
-      this.boomDistance(t.x + sx, t.y, t.z + sz, len),
-      this.boomDistance(t.x - sx, t.y, t.z - sz, len),
+      this.boomDistance(t.x + basis.rightX * inner, t.y, t.z + basis.rightZ * inner, len),
+      this.boomDistance(t.x - basis.rightX * inner, t.y, t.z - basis.rightZ * inner, len),
+      this.boomDistance(t.x + basis.rightX * outer, t.y, t.z + basis.rightZ * outer, len),
+      this.boomDistance(t.x - basis.rightX * outer, t.y, t.z - basis.rightZ * outer, len),
     )
     if (nearest !== Number.POSITIVE_INFINITY) {
       targetRadius = Math.max(this.minCollisionRadius, nearest - this.wallGap)
+    } else {
+      // Target itself is inside thick geometry (player hugging a wall from the other
+      // side of it): a short probe confirms it and collapses the boom to minimum.
+      if (this.boomDistance(t.x, t.y, t.z, 0.3) !== Number.POSITIVE_INFINITY) {
+        targetRadius = this.minCollisionRadius
+      }
     }
 
     // Prevent camera from dipping under hills or terrain slopes (works even when looking slightly down/up)

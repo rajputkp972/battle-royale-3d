@@ -53,6 +53,8 @@ export class Movement {
   private readonly reachPadding = 0.38
   /** Steepest hill (rise / run) the player can walk up. */
   private readonly maxSlope = 1.2
+  /** Surface normal.y above which a face is walkable ground rather than a wall. */
+  private readonly walkableNormalY = 1 / Math.sqrt(1 + this.maxSlope * this.maxSlope)
 
   // Re-used rays: no new objects are created per frame
   private readonly supportRay = new Ray(new Vector3(), new Vector3(0, -1, 0), 1)
@@ -295,17 +297,24 @@ export class Movement {
 
     if (this.isTooSteep(dirX, dirZ)) return true
 
+    // Mid-jump the player is above most window sills; the sill face should not count
+    // as a wall then, or vaulting through a window gets stuck inside the frame.
+    const allowVault = !this.isGrounded
+
     const sideX = -dirZ * this.bodyRadius
     const sideZ = dirX * this.bodyRadius
     let index = 0
     for (const h of PROBE_HEIGHTS[this.stance]) {
       const y = feetY + h
-      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach, feetY, index === 0)) return true
+      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach, index === 0 || allowVault)) {
+        return true
+      }
       if (index === 1) {
-        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach, feetY, false)) {
+        const sideAllow = allowVault
+        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach, sideAllow)) {
           return true
         }
-        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach, feetY, false)) {
+        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach, sideAllow)) {
           return true
         }
       }
@@ -321,7 +330,6 @@ export class Movement {
     dx: number,
     dz: number,
     length: number,
-    feetY: number,
     allowLowStep: boolean,
   ): boolean {
     this.wallRay.origin.set(ox, oy, oz)
@@ -330,21 +338,23 @@ export class Movement {
     const hit = this.scene.pickWithRay(this.wallRay, this.wallPredicate)
     if (!hit || !hit.hit || !hit.pickedPoint) return false
 
-    // Floors and ceilings are not walls
+    // Floors and ceilings are not walls. Steep sloped faces (boulder sides, ramps
+    // steeper than maxSlope) must still count as walls, so only a face whose normal
+    // truly points up past maxSlope can be dismissed here.
     const normal = hit.getNormal(true)
-    if (normal && Math.abs(normal.y) > 0.65) return false
+    if (normal && normal.y >= this.walkableNormalY) return false
 
-    if (allowLowStep && this.isLowStep(hit.pickedPoint, dx, dz, feetY)) return false
+    if (allowLowStep && this.isLowStep(hit.pickedPoint, dx, dz)) return false
     return true
   }
 
   /**
    * Decides whether the surface hit by the low ray is a small step (a stair riser, kerb or
    * low ledge) rather than a wall. A step is low: from the ground right in front of it up to
-   * its top is at most 0.6 m. A wall or window sill is taller than that, and when the probe
-   * starts inside a wall its "top" comes out lower than the hit point, which means blocked.
+   * its top is at most 0.6 m. A wall or window sill is taller than that, and when the
+   * down-probe lands below the face height the ray started inside a tall obstacle.
    */
-  private isLowStep(point: Vector3, dx: number, dz: number, feetY: number): boolean {
+  private isLowStep(point: Vector3, dx: number, dz: number): boolean {
     const hitY = point.y
 
     // Ground right in front of the face (terrain or a floor / previous stair step)
@@ -357,16 +367,27 @@ export class Movement {
       if (!n || n.y > 0.45) frontGround = Math.max(frontGround, front.pickedPoint.y)
     }
 
-    // Top of the obstacle: look straight down from above it, just behind the face
-    this.stepRay.origin.set(point.x + dx * 0.06, feetY + 1.1, point.z + dz * 0.06)
-    this.stepRay.length = 1.7
-    const top = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
-    if (!top || !top.hit || !top.pickedPoint) return false
-    const tn = top.getNormal(true)
-    if (tn && tn.y <= 0.45) return false
+    // Top of the obstacle: cast straight down from just above the face itself and scan
+    // small offsets back over it. Starting from hitY + 0.02 (not from above the head)
+    // means a ceiling or the underside of an upper stair flight can never be mistaken
+    // for the step's top — a down-ray from that low cannot reach a ceiling at all.
+    const scanOffsets = [0.06, 0.14, 0.24]
+    let topY: number | null = null
+    for (const off of scanOffsets) {
+      this.stepRay.origin.set(point.x + dx * off, hitY + 0.02, point.z + dz * off)
+      this.stepRay.length = 1.2
+      const top = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
+      if (!top || !top.hit || !top.pickedPoint) continue
+      const tn = top.getNormal(true)
+      if (tn && tn.y <= 0.45) continue
+      topY = top.pickedPoint.y
+      break
+    }
 
-    const topY = top.pickedPoint.y
-    if (topY < hitY - 0.03) return false // probe started inside a tall obstacle
+    if (topY === null) return false
+    // A down-ray from just above the face cannot legitimately land below it; if it does,
+    // the probe started inside a tall obstacle — treat it as blocked.
+    if (topY < hitY - 0.03) return false
     return topY - frontGround <= 0.6
   }
 
@@ -380,15 +401,15 @@ export class Movement {
   }
 
   /** True when walls are right next to the player in (almost) every direction: stuck inside. */
-  private isEnclosed(): boolean {
+  private isEnclosed(): { count: number; total: number } {
     const p = this.character.position
     const y = p.y + 0.9
     let blocked = 0
     for (let k = 0; k < 8; k++) {
       const a = (k * Math.PI) / 4
-      if (this.rayBlocked(p.x, y, p.z, Math.cos(a), Math.sin(a), 0.45, p.y, false)) blocked++
+      if (this.rayBlocked(p.x, y, p.z, Math.cos(a), Math.sin(a), 0.45, false)) blocked++
     }
-    return blocked >= 6
+    return { count: blocked, total: 8 }
   }
 
   /**
@@ -401,7 +422,7 @@ export class Movement {
       this.safeTimer += dt
       if (this.safeTimer > 0.25 && this.isGrounded) {
         this.safeTimer = 0
-        if (!this.isEnclosed()) {
+        if (this.isEnclosed().count < 6) {
           this.lastSafe.copyFrom(this.character.position)
           this.hasSafe = true
         }
@@ -410,14 +431,19 @@ export class Movement {
     }
 
     this.stuckTime += dt
-    if (this.stuckTime > 0.6) {
+    const enclosed = this.hasSafe ? this.isEnclosed() : null
+    // Fully boxed in (window frame, gap between crates): rescue quickly. Partially
+    // surrounded (inside a wide boulder, against a curved wall): rescue only after
+    // pushing much longer, so hugging a wall never triggers a false teleport.
+    const shouldRescue =
+      enclosed !== null &&
+      (enclosed.count >= 6 || (enclosed.count >= 4 && this.stuckTime > 2))
+    if (this.stuckTime > 0.6 && shouldRescue) {
       this.stuckTime = 0.3
-      if (this.hasSafe && this.isEnclosed()) {
-        this.character.position.copyFrom(this.lastSafe)
-        this.character.position.y += 0.1
-        this.velocityY = 0
-        this.isGrounded = false
-      }
+      this.character.position.copyFrom(this.lastSafe)
+      this.character.position.y += 0.1
+      this.velocityY = 0
+      this.isGrounded = false
     }
   }
 
