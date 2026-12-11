@@ -8,13 +8,15 @@ export type PlayerStance = 'stand' | 'crouch' | 'prone'
 
 /**
  * Heights (metres above the feet) at which wall-check rays are fired, per stance.
- * The lowest ray is ABOVE the tallest stair riser / kerb the player may walk onto (about
- * 0.7 m), so anything it hits is a real wall, window sill, railing or crate.
+ * The first (lowest) ray is the "step ray": if it hits a low step, kerb or stair riser the
+ * player may walk onto it (see isLowStep). Everything the second ray hits is a real wall.
+ * There is deliberately NO head-height ray: a window lintel must not trap a player who
+ * vaulted onto the sill.
  */
 const PROBE_HEIGHTS: Record<PlayerStance, readonly number[]> = {
-  stand: [0.72, 1.2, 1.7],
-  crouch: [0.6, 0.95],
-  prone: [0.35, 0.55],
+  stand: [0.6, 1.05],
+  crouch: [0.5, 0.85],
+  prone: [0.3, 0.5],
 }
 
 /** Height of the top of the head above the feet while standing (metres). */
@@ -56,6 +58,7 @@ export class Movement {
   private readonly supportRay = new Ray(new Vector3(), new Vector3(0, -1, 0), 1)
   private readonly wallRay = new Ray(new Vector3(), new Vector3(0, 0, 1), 1)
   private readonly ceilingRay = new Ray(new Vector3(), new Vector3(0, 1, 0), 1)
+  private readonly stepRay = new Ray(new Vector3(), new Vector3(0, -1, 0), 1)
 
   // Stuck protection: last position that was free, and how long the player has been blocked
   private readonly lastSafe = new Vector3()
@@ -282,12 +285,13 @@ export class Movement {
   }
 
   /**
-   * Wall check. Fires rays at three heights (plus left/right at the middle height) so that
-   * walls, window sills, balcony rails and crates cannot be walked through. Because the lowest
-   * ray is above stair-riser height, stairs and kerbs are still walkable.
+   * Wall check. A low "step ray" and a waist-height ray (plus left/right at waist height)
+   * stop the player at walls, window sills, balcony rails and crates. Low steps, kerbs and
+   * stair risers are allowed (see isLowStep).
    */
   private isBlockedAhead(dirX: number, dirZ: number, reach: number): boolean {
     const pos = this.character.position
+    const feetY = pos.y
 
     if (this.isTooSteep(dirX, dirZ)) return true
 
@@ -295,11 +299,15 @@ export class Movement {
     const sideZ = dirX * this.bodyRadius
     let index = 0
     for (const h of PROBE_HEIGHTS[this.stance]) {
-      const y = pos.y + h
-      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach)) return true
+      const y = feetY + h
+      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach, feetY, index === 0)) return true
       if (index === 1) {
-        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach)) return true
-        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach)) return true
+        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach, feetY, false)) {
+          return true
+        }
+        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach, feetY, false)) {
+          return true
+        }
       }
       index++
     }
@@ -313,17 +321,53 @@ export class Movement {
     dx: number,
     dz: number,
     length: number,
+    feetY: number,
+    allowLowStep: boolean,
   ): boolean {
     this.wallRay.origin.set(ox, oy, oz)
     this.wallRay.direction.set(dx, 0, dz)
     this.wallRay.length = length
     const hit = this.scene.pickWithRay(this.wallRay, this.wallPredicate)
-    if (!hit || !hit.hit) return false
+    if (!hit || !hit.hit || !hit.pickedPoint) return false
 
     // Floors and ceilings are not walls
     const normal = hit.getNormal(true)
     if (normal && Math.abs(normal.y) > 0.65) return false
+
+    if (allowLowStep && this.isLowStep(hit.pickedPoint, dx, dz, feetY)) return false
     return true
+  }
+
+  /**
+   * Decides whether the surface hit by the low ray is a small step (a stair riser, kerb or
+   * low ledge) rather than a wall. A step is low: from the ground right in front of it up to
+   * its top is at most 0.6 m. A wall or window sill is taller than that, and when the probe
+   * starts inside a wall its "top" comes out lower than the hit point, which means blocked.
+   */
+  private isLowStep(point: Vector3, dx: number, dz: number, feetY: number): boolean {
+    const hitY = point.y
+
+    // Ground right in front of the face (terrain or a floor / previous stair step)
+    let frontGround = this.getHeightAt(point.x - dx * 0.1, point.z - dz * 0.1)
+    this.stepRay.origin.set(point.x - dx * 0.1, hitY + 0.02, point.z - dz * 0.1)
+    this.stepRay.length = 1.4
+    const front = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
+    if (front && front.hit && front.pickedPoint) {
+      const n = front.getNormal(true)
+      if (!n || n.y > 0.45) frontGround = Math.max(frontGround, front.pickedPoint.y)
+    }
+
+    // Top of the obstacle: look straight down from above it, just behind the face
+    this.stepRay.origin.set(point.x + dx * 0.06, feetY + 1.1, point.z + dz * 0.06)
+    this.stepRay.length = 1.7
+    const top = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
+    if (!top || !top.hit || !top.pickedPoint) return false
+    const tn = top.getNormal(true)
+    if (tn && tn.y <= 0.45) return false
+
+    const topY = top.pickedPoint.y
+    if (topY < hitY - 0.03) return false // probe started inside a tall obstacle
+    return topY - frontGround <= 0.6
   }
 
   /** True if something solid is directly above the head within `rise` metres. */
@@ -342,9 +386,9 @@ export class Movement {
     let blocked = 0
     for (let k = 0; k < 8; k++) {
       const a = (k * Math.PI) / 4
-      if (this.rayBlocked(p.x, y, p.z, Math.cos(a), Math.sin(a), 0.45)) blocked++
+      if (this.rayBlocked(p.x, y, p.z, Math.cos(a), Math.sin(a), 0.45, p.y, false)) blocked++
     }
-    return blocked >= 7
+    return blocked >= 6
   }
 
   /**
@@ -392,4 +436,4 @@ export class Movement {
     if (diff < -Math.PI) diff += Math.PI * 2
     return current + diff * t
   }
-      }
+  }
