@@ -6,12 +6,19 @@ import { Camera } from './Camera'
 
 export type PlayerStance = 'stand' | 'crouch' | 'prone'
 
-/** Heights (metres above the feet) at which wall-check rays are fired, per stance. */
+/**
+ * Heights (metres above the feet) at which wall-check rays are fired, per stance.
+ * The lowest ray is ABOVE the tallest stair riser / kerb the player may walk onto (about
+ * 0.7 m), so anything it hits is a real wall, window sill, railing or crate.
+ */
 const PROBE_HEIGHTS: Record<PlayerStance, readonly number[]> = {
-  stand: [0.35, 0.95, 1.55],
-  crouch: [0.3, 0.7, 1.05],
-  prone: [0.2, 0.35],
+  stand: [0.72, 1.2, 1.7],
+  crouch: [0.6, 0.95],
+  prone: [0.35, 0.55],
 }
+
+/** Height of the top of the head above the feet while standing (metres). */
+const HEAD_HEIGHT = 1.75
 
 /** Name of the merged invisible tree-trunk collision mesh created in TreeSystem.ts. */
 const TREE_COLLIDER_NAME = 'treeTrunkColliders'
@@ -38,25 +45,29 @@ export class Movement {
   private readonly maxStepUp = 0.85
   private readonly maxSnapDown = 0.55
 
-  /** Highest ledge / stair riser the player can simply walk up onto (metres). */
-  private readonly climbLimit = 0.75
-  /** Height above the feet from which the ledge probe looks downward (metres). */
-  private readonly probeRise = 1.05
   /** Half-width of the body used for the left/right wall-check rays (metres). */
-  private readonly bodyRadius = 0.3
+  private readonly bodyRadius = 0.28
+  /** How far in front of the body the wall rays look, on top of this frame's step (metres). */
+  private readonly reachPadding = 0.38
   /** Steepest hill (rise / run) the player can walk up. */
   private readonly maxSlope = 1.2
 
   // Re-used rays: no new objects are created per frame
   private readonly supportRay = new Ray(new Vector3(), new Vector3(0, -1, 0), 1)
   private readonly wallRay = new Ray(new Vector3(), new Vector3(0, 0, 1), 1)
-  private readonly ledgeRay = new Ray(new Vector3(), new Vector3(0, -1, 0), 1)
+  private readonly ceilingRay = new Ray(new Vector3(), new Vector3(0, 1, 0), 1)
+
+  // Stuck protection: last position that was free, and how long the player has been blocked
+  private readonly lastSafe = new Vector3()
+  private hasSafe = false
+  private safeTimer = 0
+  private stuckTime = 0
 
   private readonly groundPredicate = (mesh: AbstractMesh): boolean =>
     this.isSolidMesh(mesh, true, false)
   private readonly wallPredicate = (mesh: AbstractMesh): boolean =>
     this.isSolidMesh(mesh, false, true)
-  private readonly ledgePredicate = (mesh: AbstractMesh): boolean =>
+  private readonly ceilingPredicate = (mesh: AbstractMesh): boolean =>
     this.isSolidMesh(mesh, false, false)
 
   constructor(
@@ -81,7 +92,9 @@ export class Movement {
     return 1.58
   }
 
-  update(dt: number): void {
+  update(frameDt: number): void {
+    // A long frame (lag spike) must never make the player skip through a wall
+    const dt = Math.min(frameDt, 0.05)
     const input = this.movePad.pollInput()
 
     // Handle stance toggles (Crouch / Prone)
@@ -154,8 +167,10 @@ export class Movement {
       )
 
       const stepDist = speed * dt
-      this.tryMove(dirX, dirZ, stepDist, stepDist + 0.4)
+      const moved = this.tryMove(dirX, dirZ, stepDist, stepDist + this.reachPadding)
+      this.updateStuckState(dt, moved)
     } else {
+      this.stuckTime = 0
       animState = this.stance === 'stand' ? 'idle' : this.stance
     }
 
@@ -169,6 +184,10 @@ export class Movement {
     if (!this.isGrounded) {
       animState = 'jump'
       this.velocityY += this.gravity * dt
+      // Head bump: a jump can no longer pass up through a ceiling, floor slab or roof
+      if (this.velocityY > 0 && this.hitsCeiling(this.velocityY * dt)) {
+        this.velocityY = 0
+      }
       this.character.position.y += this.velocityY * dt
       if (this.character.position.y <= supportY && this.velocityY <= 0) {
         this.character.position.y = supportY
@@ -187,13 +206,12 @@ export class Movement {
     }
 
     this.animation.update(dt, animState, isMoving)
-  }
-
-  /** Moves forward if free; otherwise slides along the wall instead of stopping dead. */
-  private tryMove(dirX: number, dirZ: number, stepDist: number, reach: number): void {
+      }
+    /** Moves forward if free; otherwise slides along the wall. Returns true if the player moved. */
+  private tryMove(dirX: number, dirZ: number, stepDist: number, reach: number): boolean {
     if (!this.isBlockedAhead(dirX, dirZ, reach)) {
       this.applyStep(dirX, dirZ, stepDist)
-      return
+      return true
     }
 
     const xFirst = Math.abs(dirX) >= Math.abs(dirZ)
@@ -205,17 +223,19 @@ export class Movement {
       const sz = useX ? 0 : Math.sign(comp)
       if (!this.isBlockedAhead(sx, sz, reach)) {
         this.applyStep(useX ? dirX : 0, useX ? 0 : dirZ, stepDist)
-        return
+        return true
       }
     }
+    return false
   }
 
   private applyStep(dirX: number, dirZ: number, stepDist: number): void {
     const p = this.character.position
     p.x = Math.max(-this.mapLimit, Math.min(this.mapLimit, p.x + dirX * stepDist))
     p.z = Math.max(-this.mapLimit, Math.min(this.mapLimit, p.z + dirZ * stepDist))
-    }
-    private getSupportHeight(x: number, z: number, currentY: number): number {
+  }
+
+  private getSupportHeight(x: number, z: number, currentY: number): number {
     const terrainY = this.getHeightAt(x, z)
 
     this.supportRay.origin.set(x, Math.max(currentY, terrainY) + this.maxStepUp, z)
@@ -262,13 +282,12 @@ export class Movement {
   }
 
   /**
-   * Wall check. Fires rays at several heights (plus left/right at waist height) so that
-   * windows, balcony rails and low walls can no longer be walked through.
-   * Stair risers and low ledges are allowed (see isClimbableLedge).
+   * Wall check. Fires rays at three heights (plus left/right at the middle height) so that
+   * walls, window sills, balcony rails and crates cannot be walked through. Because the lowest
+   * ray is above stair-riser height, stairs and kerbs are still walkable.
    */
   private isBlockedAhead(dirX: number, dirZ: number, reach: number): boolean {
     const pos = this.character.position
-    const feetY = pos.y
 
     if (this.isTooSteep(dirX, dirZ)) return true
 
@@ -276,11 +295,11 @@ export class Movement {
     const sideZ = dirX * this.bodyRadius
     let index = 0
     for (const h of PROBE_HEIGHTS[this.stance]) {
-      const y = feetY + h
-      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach, feetY)) return true
+      const y = pos.y + h
+      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach)) return true
       if (index === 1) {
-        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach, feetY)) return true
-        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach, feetY)) return true
+        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach)) return true
+        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach)) return true
       }
       index++
     }
@@ -294,36 +313,68 @@ export class Movement {
     dx: number,
     dz: number,
     length: number,
-    feetY: number,
   ): boolean {
     this.wallRay.origin.set(ox, oy, oz)
     this.wallRay.direction.set(dx, 0, dz)
     this.wallRay.length = length
     const hit = this.scene.pickWithRay(this.wallRay, this.wallPredicate)
-    if (!hit || !hit.hit || !hit.pickedPoint) return false
+    if (!hit || !hit.hit) return false
 
     // Floors and ceilings are not walls
     const normal = hit.getNormal(true)
     if (normal && Math.abs(normal.y) > 0.65) return false
+    return true
+  }
 
-    return !this.isClimbableLedge(hit.pickedPoint, dx, dz, feetY)
+  /** True if something solid is directly above the head within `rise` metres. */
+  private hitsCeiling(rise: number): boolean {
+    const p = this.character.position
+    this.ceilingRay.origin.set(p.x, p.y + HEAD_HEIGHT, p.z)
+    this.ceilingRay.length = rise + 0.12
+    const hit = this.scene.pickWithRay(this.ceilingRay, this.ceilingPredicate)
+    return !!(hit && hit.hit)
+  }
+
+  /** True when walls are right next to the player in (almost) every direction: stuck inside. */
+  private isEnclosed(): boolean {
+    const p = this.character.position
+    const y = p.y + 0.9
+    let blocked = 0
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4
+      if (this.rayBlocked(p.x, y, p.z, Math.cos(a), Math.sin(a), 0.45)) blocked++
+    }
+    return blocked >= 7
   }
 
   /**
-   * Looks straight down just behind the obstacle face. If the top of the obstacle is at most
-   * `climbLimit` above the feet (stair riser, kerb, low step) the player may walk onto it.
-   * Tall walls, window sills and railings (probe starts inside them) stay solid.
+   * Remembers the last free position. If the player keeps pushing but cannot move and is
+   * enclosed by walls (stuck inside a wall / window frame), puts them back there.
    */
-  private isClimbableLedge(point: Vector3, dx: number, dz: number, feetY: number): boolean {
-    this.ledgeRay.origin.set(point.x + dx * 0.05, feetY + this.probeRise, point.z + dz * 0.05)
-    this.ledgeRay.length = this.probeRise + 0.6
-    const hit = this.scene.pickWithRay(this.ledgeRay, this.ledgePredicate)
-    if (!hit || !hit.hit || !hit.pickedPoint) return false
+  private updateStuckState(dt: number, moved: boolean): void {
+    if (moved) {
+      this.stuckTime = 0
+      this.safeTimer += dt
+      if (this.safeTimer > 0.25 && this.isGrounded) {
+        this.safeTimer = 0
+        if (!this.isEnclosed()) {
+          this.lastSafe.copyFrom(this.character.position)
+          this.hasSafe = true
+        }
+      }
+      return
+    }
 
-    const normal = hit.getNormal(true)
-    if (normal && normal.y <= 0.45) return false
-
-    return hit.pickedPoint.y - feetY <= this.climbLimit
+    this.stuckTime += dt
+    if (this.stuckTime > 0.6) {
+      this.stuckTime = 0.3
+      if (this.hasSafe && this.isEnclosed()) {
+        this.character.position.copyFrom(this.lastSafe)
+        this.character.position.y += 0.1
+        this.velocityY = 0
+        this.isGrounded = false
+      }
+    }
   }
 
   /** Blocks walking up hillsides steeper than maxSlope (terrain is no longer ray-tested). */
@@ -341,4 +392,4 @@ export class Movement {
     if (diff < -Math.PI) diff += Math.PI * 2
     return current + diff * t
   }
-}
+      }
