@@ -7,8 +7,13 @@ import {
   ShadowGenerator,
   Vector3,
 } from '@babylonjs/core'
+import type { GraphicsQuality } from '../core/GameConfig'
 
-const SHADOW_MAP_SIZE = 1024
+const SHADOW_MAP_SIZE_HIGH = 1024
+const SHADOW_MAP_SIZE_MEDIUM = 512
+/** Small kernel = cheaper blur pass; ESM blur is soft anyway. */
+const BLUR_KERNEL_HIGH = 12
+const BLUR_KERNEL_MEDIUM = 8
 
 /**
  * Outdoor military daylight rig: a soft hemispheric fill plus an
@@ -20,6 +25,7 @@ export class Lighting {
   private readonly sun: DirectionalLight
   private readonly shadowGenerator: ShadowGenerator
   private shadowsEnabled: boolean
+  private currentQuality: GraphicsQuality = 'high'
 
   constructor(scene: Scene) {
     this.scene = scene
@@ -38,11 +44,11 @@ export class Lighting {
     this.sun.intensity = 1.1
     this.sun.diffuse = new Color3(1.0, 0.95, 0.82)
 
-    this.shadowGenerator = new ShadowGenerator(SHADOW_MAP_SIZE, this.sun)
+    this.shadowGenerator = new ShadowGenerator(SHADOW_MAP_SIZE_HIGH, this.sun)
     this.shadowGenerator.usePoissonSampling = false
     this.shadowGenerator.useExponentialShadowMap = true
     this.shadowGenerator.useBlurExponentialShadowMap = true
-    this.shadowGenerator.blurKernel = 16
+    this.shadowGenerator.blurKernel = BLUR_KERNEL_HIGH
     this.shadowGenerator.darkness = 0.55
 
     this.shadowsEnabled = true
@@ -59,6 +65,22 @@ export class Lighting {
     if (enabled === this.shadowsEnabled) return
     this.shadowsEnabled = enabled
     this.applyShadowsEnabled(enabled)
+  }
+
+  /** Shadow map resolution and blur cost follow the graphics preset. */
+  setQuality(quality: GraphicsQuality): void {
+    this.applyQualityMapSize(quality)
+  }
+
+  private applyQualityMapSize(quality: GraphicsQuality): void {
+    if (quality === this.currentQuality) return
+    this.currentQuality = quality
+    const size =
+      quality === 'high' ? SHADOW_MAP_SIZE_HIGH : SHADOW_MAP_SIZE_MEDIUM
+    const kernel = quality === 'high' ? BLUR_KERNEL_HIGH : BLUR_KERNEL_MEDIUM
+    const map = this.shadowGenerator.getShadowMap()
+    if (map) map.resize(size)
+    this.shadowGenerator.blurKernel = kernel
   }
 
   private applyShadowsEnabled(enabled: boolean): void {

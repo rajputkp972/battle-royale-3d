@@ -3,6 +3,7 @@ import { Character } from './Character'
 import { CharacterAnimation, CharacterAnimState } from './Animation'
 import { MovePad } from './MovePad'
 import { Camera } from './Camera'
+import { Health } from './Health'
 
 export type PlayerStance = 'stand' | 'crouch' | 'prone'
 
@@ -40,6 +41,9 @@ export class Movement {
   private stance: PlayerStance = 'stand'
   private velocityY = 0
   private isGrounded = true
+  private readonly health = new Health()
+  /** Highest y reached during the current airborne phase (fall damage). */
+  private fallPeakY: number | null = null
 
   private readonly gravity = -20
   private readonly jumpSpeed = 7.4
@@ -189,6 +193,10 @@ export class Movement {
     if (!this.isGrounded) {
       animState = 'jump'
       this.velocityY += this.gravity * dt
+      // Track the highest point of the jump/fall for fall damage on landing
+      if (this.fallPeakY === null || this.character.position.y > this.fallPeakY) {
+        this.fallPeakY = this.character.position.y
+      }
       // Head bump: a jump can no longer pass up through a ceiling, floor slab or roof
       if (this.velocityY > 0 && this.hitsCeiling(this.velocityY * dt)) {
         this.velocityY = 0
@@ -205,6 +213,12 @@ export class Movement {
         this.isGrounded = false
         this.velocityY = 0
       } else {
+        // Landing: convert the fall into damage once the player touches down.
+        if (this.fallPeakY !== null) {
+          const fallDistance = this.fallPeakY - this.character.position.y
+          if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
+          this.fallPeakY = null
+        }
         const blend = Math.min(1, dt * 22)
         this.character.position.y += (supportY - this.character.position.y) * blend
       }

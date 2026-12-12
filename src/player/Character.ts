@@ -3,7 +3,6 @@ import {
   AnimationGroup,
   Color3,
   MeshBuilder,
-  Observer,
   PBRMaterial,
   Scene,
   SceneLoader,
@@ -24,7 +23,6 @@ export interface CharacterRig {
   rightLegPivot: TransformNode
   visualRoot?: TransformNode
   glbAnimations?: Map<string, AnimationGroup>
-  isProne?: boolean
 }
 
 /**
@@ -39,9 +37,6 @@ export class Character {
   private readonly fallbackMeshes: AbstractMesh[] = []
   private readonly materials: StandardMaterial[] = []
   private readonly glbGroups: AnimationGroup[] = []
-  private afterAnimObserver: Observer<Scene> | null = null
-  private spineNode: TransformNode | null = null
-  private neckNode: TransformNode | null = null
   private disposed = false
 
   constructor(scene: Scene, startPosition: Vector3 = Vector3.Zero()) {
@@ -139,7 +134,6 @@ export class Character {
       leftLegPivot,
       rightLegPivot,
       visualRoot,
-      isProne: false,
     }
 
     void this.loadSwatModel(scene)
@@ -170,6 +164,7 @@ export class Character {
 
       container.addAllToScene()
 
+      void scene
       const modelHolder = new TransformNode('swatModelHolder', scene)
       modelHolder.parent = this.rig.visualRoot ?? this.rig.root
 
@@ -177,25 +172,6 @@ export class Character {
         node.parent = modelHolder
         node.computeWorldMatrix(true)
       }
-
-      for (const tn of container.transformNodes) {
-        const lower = tn.name.toLowerCase()
-        if (lower.endsWith('spine1')) this.spineNode = tn
-        if (lower.endsWith('neck')) this.neckNode = tn
-      }
-
-      // Lift chest & chin slightly while prone so the soldier looks forward cleanly above ground
-      this.afterAnimObserver = scene.onAfterAnimationsObservable.add(() => {
-        if (!this.rig.isProne) return
-        if (this.spineNode) {
-          this.spineNode.rotationQuaternion = null
-          this.spineNode.rotation.x -= 0.24
-        }
-        if (this.neckNode) {
-          this.neckNode.rotationQuaternion = null
-          this.neckNode.rotation.x -= 0.42
-        }
-      })
 
       let minY = Number.POSITIVE_INFINITY
       let maxY = Number.NEGATIVE_INFINITY
@@ -352,10 +328,6 @@ export class Character {
 
   dispose(): void {
     this.disposed = true
-    if (this.afterAnimObserver) {
-      this.scene.onAfterAnimationsObservable.remove(this.afterAnimObserver)
-      this.afterAnimObserver = null
-    }
     for (const g of this.glbGroups) g.dispose()
     for (const m of this.meshes) {
       if (!m.isDisposed()) m.dispose()

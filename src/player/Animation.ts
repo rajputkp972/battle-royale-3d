@@ -43,9 +43,6 @@ export class CharacterAnimation {
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
     const prevState = this.currentState
     this.currentState = state
-    // NOTE: rig.isProne is intentionally never set to true. Character.ts used it to bend
-    // the spine/neck every frame without resetting, which made the upper body spin.
-    this.rig.isProne = false
 
     const glbAnims = this.rig.glbAnimations
     if (glbAnims && glbAnims.size > 0) {
@@ -101,10 +98,11 @@ export class CharacterAnimation {
         speedRatio = isMoving ? 1.25 : 0.8
         break
       case 'prone':
-        // Use straight-legged idle/walk base so knees don't stick up when pitched flat
-        clipKey = isMoving ? 'walk' : 'idle'
+        // Always the straight-legged idle base, pitched flat: the walk clip lifts one
+        // knee into the air while crawling. Speed only slows the idle sway.
+        clipKey = 'idle'
         loop = true
-        speedRatio = isMoving ? 0.72 : 0.6
+        speedRatio = isMoving ? 0.55 : 0.35
         break
     }
 
@@ -283,18 +281,17 @@ export class CharacterAnimation {
         targetPelvisPitch = 1.48
         targetTorsoPitch = 0
         targetHeadPitch = -1.15
+        // Straight legs always: crawling drags them, never kicks one up
+        leftLegX = 0
+        rightLegX = 0
         if (isMoving) {
           this.cycle += dt * 5.0
           const crawl = Math.sin(this.cycle)
           leftArmX = -2.3 + crawl * 0.45
           rightArmX = -2.3 - crawl * 0.45
-          leftLegX = crawl * 0.25
-          rightLegX = -crawl * 0.25
         } else {
           leftArmX = -2.4
           rightArmX = -2.4
-          leftLegX = 0
-          rightLegX = 0
         }
         break
       }

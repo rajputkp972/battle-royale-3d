@@ -101,6 +101,7 @@ export class World {
   applyGraphicsQuality(quality: GraphicsQuality): void {
     const preset = GraphicsPresets[quality]
     this.lighting.setShadowsEnabled(preset.shadowsEnabled)
+    this.lighting.setQuality(quality)
     this.grass.setQuality(quality)
     this.trees.setQuality(quality)
     this.water.setQuality(quality)
