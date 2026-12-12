@@ -49,11 +49,11 @@ export class RoadSystem {
     concreteMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
     concreteMat.specularColor = new Color3(0.06, 0.06, 0.06)
 
-    const railMat = new StandardMaterial('bridgeRailMat', scene)
-    railMat.diffuseTexture = bridgeWallTex
-    railMat.diffuseColor = new Color3(0.86, 0.83, 0.74)
-    railMat.emissiveColor = new Color3(0.09, 0.09, 0.08)
-    railMat.specularColor = new Color3(0.08, 0.08, 0.08)
+    const steelMat = new StandardMaterial('bridgeSteelMat', scene)
+    steelMat.diffuseColor = new Color3(0.28, 0.31, 0.34)
+    steelMat.emissiveColor = new Color3(0.05, 0.055, 0.06)
+    steelMat.specularColor = new Color3(0.3, 0.32, 0.34)
+    steelMat.specularPower = 64
 
     this.bridges = [this.computeBridgeSpec(0), this.computeBridgeSpec(260)]
 
@@ -61,7 +61,7 @@ export class RoadSystem {
     roadMesh.material = roadMat
     roadMesh.isPickable = true
 
-    const builtBridges = this.buildTwinBridges(scene, concreteMat, railMat)
+    const builtBridges = this.buildTwinBridges(scene, concreteMat, steelMat)
     this.bridgeRailMesh = builtBridges.rails
   }
 
@@ -270,7 +270,7 @@ export class RoadSystem {
   private buildTwinBridges(
     scene: Scene,
     concreteMat: StandardMaterial,
-    railMat: StandardMaterial,
+    steelMat: StandardMaterial,
   ): { deck: Mesh; rails: Mesh } {
     const deckParts: Mesh[] = []
     const railParts: Mesh[] = []
@@ -352,33 +352,57 @@ export class RoadSystem {
       }
 
       for (const side of [-1, 1]) {
-        const zPos = b.z + side * (deckWidth * 0.5 - 0.35)
-        const wall = MeshBuilder.CreateBox(
-          `bridgeRail_${i}_${side}`,
-          { width: spanLen + 4, height: 1.05, depth: 0.55 },
-          scene,
-        )
-        wall.bakeTransformIntoVertices(Matrix.Translation(b.centerX, b.deckY + 0.52, zPos))
-        railParts.push(wall)
+        const zPos = b.z + side * (deckWidth * 0.5 - 0.15)
 
+        // Top handrail tube-walk (steel)
         const topBeam = MeshBuilder.CreateBox(
           `bridgeTopBeam_${i}_${side}`,
-          { width: spanLen - 8, height: 0.55, depth: 0.55 },
+          { width: spanLen + 4, height: 0.3, depth: 0.3 },
           scene,
         )
-        topBeam.bakeTransformIntoVertices(Matrix.Translation(b.centerX, b.deckY + 4.4, zPos))
+        topBeam.bakeTransformIntoVertices(Matrix.Translation(b.centerX, b.deckY + 4.5, zPos))
         railParts.push(topBeam)
 
-        for (const postX of [-18, -6, 6, 18]) {
+        // Heavy bottom girder running the full span under the railing line (steel)
+        const bottomGirder = MeshBuilder.CreateBox(
+          `bridgeBottomGirder_${i}_${side}`,
+          { width: spanLen + 4, height: 0.7, depth: 0.55 },
+          scene,
+        )
+        bottomGirder.bakeTransformIntoVertices(
+          Matrix.Translation(b.centerX, b.deckY + 0.3, zPos),
+        )
+        railParts.push(bottomGirder)
+
+        // Truss posts (steel, taller for diagonal cross-bracing)
+        for (const postX of [-20, -12, -4, 4, 12, 20]) {
           const post = MeshBuilder.CreateBox(
             `bridgePost_${i}_${side}_${postX}`,
-            { width: 0.65, height: 4.4, depth: 0.65 },
+            { width: 0.32, height: 4.2, depth: 0.32 },
             scene,
           )
           post.bakeTransformIntoVertices(
-            Matrix.Translation(b.centerX + postX, b.deckY + 2.2, zPos),
+            Matrix.Translation(b.centerX + postX, b.deckY + 2.4, zPos),
           )
           railParts.push(post)
+
+          // Diagonal cross-brace between this post and the next (X pattern on outer sides)
+          if (postX < 20) {
+            const braceLen = Math.hypot(8, 3.6)
+            const brace = MeshBuilder.CreateBox(
+              `bridgeBrace_${i}_${side}_${postX}`,
+              { width: braceLen, height: 0.18, depth: 0.18 },
+              scene,
+            )
+            brace.bakeTransformIntoVertices(
+              Matrix.Compose(
+                Vector3.One(),
+                Quaternion.FromEulerAngles(0, 0, side * Math.atan2(3.6, 8)),
+                new Vector3(b.centerX + postX + 4, b.deckY + 2.4, zPos),
+              ),
+            )
+            railParts.push(brace)
+          }
         }
       }
     }
@@ -389,7 +413,7 @@ export class RoadSystem {
     mergedDeck.checkCollisions = true
 
     const mergedRails = Mesh.MergeMeshes(railParts, true, true) ?? (railParts[0] as Mesh)
-    mergedRails.material = railMat
+    mergedRails.material = steelMat
     mergedRails.isPickable = true
     mergedRails.checkCollisions = true
 

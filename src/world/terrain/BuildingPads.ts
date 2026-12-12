@@ -117,6 +117,13 @@ export const BUILDING_PADS: readonly BuildingPad[] = [
   // ---- South supply port: two big houses and the container yard on one flat area ----
   pad(1, 388, 55, 22, 0, 12),
 
+  // ---- Open-field cover huts (must match buildFieldHuts in BuildingSystem.ts
+  // and HUT_ZONES in GrassSystem.ts) ----
+  house(150, 150, 6.5, 5.5, 0.3),
+  house(-160, 145, 6.5, 5.5, -0.5),
+  house(145, -160, 6.5, 5.5, 1.1),
+  house(-150, -165, 6.5, 5.5, 2.2),
+
   // ---- North-west airfield houses (ground is already flat there) ----
   house(-285, -284, 15, 11, -0.245),
   house(-245, -274, 15, 11, -0.245),

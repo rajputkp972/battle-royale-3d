@@ -77,13 +77,6 @@ export class World {
       () => this.character.position,
       () => this.movement.getCameraHeightOffset(),
     )
-
-    // Brighten building plaster walls so shaded sides stay crisp and readable
-    const wallMat = scene.getMaterialByName('buildingPlasterMat')
-    if (wallMat instanceof StandardMaterial) {
-      wallMat.diffuseColor = new Color3(1.0, 0.98, 0.94)
-      wallMat.emissiveColor = new Color3(0.18, 0.16, 0.14)
-    }
   }
 
   build(): void {
@@ -151,7 +144,6 @@ export class World {
     this.createWatchtower(new Vector3(-28, 0, 26))
     this.createCoverBarriers()
     this.createCrates()
-    this.createScaleMarker()
   }
 
   private createBunker(origin: Vector3): void {
@@ -175,8 +167,13 @@ export class World {
     roof.position.set(origin.x, groundY + h, origin.z)
     this.registerShadowCaster(roof)
 
+    // Front wall split into two segments, leaving an open doorway in the middle.
+    const doorHalf = 1.3
+    const frontSegW = (w - doorHalf * 2) / 2
+    const frontZ = -d / 2
     const wallSpecs = [
-      { x: 0, z: -d / 2, width: w, depth: wallT },
+      { x: -(doorHalf + frontSegW / 2), z: frontZ, width: frontSegW, depth: wallT },
+      { x: doorHalf + frontSegW / 2, z: frontZ, width: frontSegW, depth: wallT },
       { x: 0, z: d / 2, width: w, depth: wallT },
       { x: -w / 2, z: 0, width: wallT, depth: d },
       { x: w / 2, z: 0, width: wallT, depth: d },
@@ -186,6 +183,11 @@ export class World {
       wall.position.set(origin.x + s.x, groundY + h / 2, origin.z + s.z)
       this.registerShadowCaster(wall)
     }
+
+    // Lintel above the doorway keeps the roof line solid.
+    const lintel = this.box('bunkerLintel', doorHalf * 2, 0.9, wallT, mat)
+    lintel.position.set(origin.x, groundY + h - 0.45, origin.z + frontZ)
+    this.registerShadowCaster(lintel)
   }
 
   private createWatchtower(origin: Vector3): void {
@@ -288,14 +290,6 @@ export class World {
     }
   }
 
-  private createScaleMarker(): void {
-    const mat = this.sharedMaterial('markerMat', new Color3(0.9, 0.88, 0.2))
-    const groundY = this.terrain.getHeightAt(0, 0)
-    const pillar = this.box('scaleMarker', 0.25, 1.8, 0.25, mat)
-    pillar.position.set(0, groundY + 0.9, 0)
-    this.registerShadowCaster(pillar)
-  }
-
   private box(
     name: string,
     w: number,
@@ -310,15 +304,6 @@ export class World {
 
   private registerShadowCaster(mesh: Mesh): void {
     this.lighting.addShadowCaster(mesh)
-  }
-
-  private sharedMaterial(name: string, color: Color3): StandardMaterial {
-    const existing = this.scene.getMaterialByName(name) as StandardMaterial | null
-    if (existing) return existing
-    const mat = new StandardMaterial(name, this.scene)
-    mat.diffuseColor = color
-    mat.specularColor = new Color3(0.08, 0.08, 0.08)
-    return mat
   }
 
   private sharedTexturedMaterial(

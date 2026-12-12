@@ -11,16 +11,16 @@ import {
 import type { GraphicsQuality } from '../../core/GameConfig'
 import { TERRAIN_SIZE } from '../terrain/TerrainSystem'
 
-/** Per-quality instance counts. */
-const QUALITY_COUNTS: Record<GraphicsQuality, { grass: number; bush: number }> = {
-  low: { grass: 1200, bush: 180 },
-  medium: { grass: 2800, bush: 380 },
-  high: { grass: 5000, bush: 650 },
-}
+/**
+ * Fixed instance counts — identical on LOW/MEDIUM/HIGH so cover and world detail never
+ * change with the graphics preset (render cost is reduced elsewhere, not by thinning).
+ */
+const GRASS_COUNT = 4000
+const BUSH_COUNT = 520
 
-/** Maximum precomputed candidates (the `high` preset count). */
-const MAX_GRASS = QUALITY_COUNTS.high.grass
-const MAX_BUSH = QUALITY_COUNTS.high.bush
+/** Maximum precomputed candidates. */
+const MAX_GRASS = GRASS_COUNT
+const MAX_BUSH = BUSH_COUNT
 
 /** Elevation bounds for vegetation placement. */
 const MIN_ELEVATION = 2.2
@@ -31,6 +31,14 @@ const MAX_SLOPE = 0.38
 const HQ_RADIUS = 78
 const AIRFIELD_RADIUS = 120
 const COAST_RADIUS = 510
+
+/** Open-field cover huts (same list as BuildingSystem.buildFieldHuts / BuildingPads). */
+const HUT_ZONES: ReadonlyArray<{ x: number; z: number }> = [
+  { x: 150, z: 150 },
+  { x: -160, z: 145 },
+  { x: 145, z: -160 },
+  { x: -150, z: -165 },
+]
 
 /** A single precomputed vegetation transform. */
 interface VegetationTransform {
@@ -73,7 +81,7 @@ export class GrassSystem {
 
   private readonly grassTransforms: VegetationTransform[] = []
   private readonly bushTransforms: VegetationTransform[] = []
-  private currentQuality: GraphicsQuality | null = null
+  private readonly bushColliders: Mesh | null
 
   constructor(
     scene: Scene,
@@ -84,21 +92,22 @@ export class GrassSystem {
     this.grassMesh = this.createGrassTuftMesh()
     this.bushMesh = this.createBushMesh()
     this.precomputeTransforms()
+    this.applyTransforms(this.grassMesh, this.grassTransforms)
+    this.applyTransforms(this.bushMesh, this.bushTransforms)
+    this.bushColliders = this.buildBushColliders()
   }
 
-  /** Updates vegetation density for the given quality preset. */
-  setQuality(quality: GraphicsQuality): void {
-    if (this.currentQuality === quality) return
-    this.currentQuality = quality
-    const counts = QUALITY_COUNTS[quality]
-    this.applyTransforms(this.grassMesh, this.grassTransforms, counts.grass)
-    this.applyTransforms(this.bushMesh, this.bushTransforms, counts.bush)
-  }
+  /**
+   * Bush and grass counts are the same on every quality preset, so cover never
+   * changes — quality only affects shadows, water and texture filtering elsewhere.
+   */
+  setQuality(_quality: GraphicsQuality): void {}
 
   /** Releases GPU resources. */
   dispose(): void {
     this.grassMesh.dispose()
     this.bushMesh.dispose()
+    this.bushColliders?.dispose()
   }
 
   // --- Base mesh creation ----------------------------------------
@@ -157,32 +166,36 @@ export class GrassSystem {
   }
 
   /**
-   * Low shrub / bush: a small cluster of merged low-poly icospheres.
-   * Built by merging 4 small spheres into one mesh.
+   * Realistic shrub: a flatter, wider cluster of low-poly icospheres with per-sphere
+   * vertex colours — darker woody green low down, lighter sunlit tips — so it reads
+   * as foliage instead of a dark blob.
    */
   private createBushMesh(): Mesh {
     const mesh = new Mesh('bush', this.scene)
 
     const positions: number[] = []
+    const colors: number[] = []
     const indices: number[] = []
 
-    // 4 small spheres offset to form a cluster.
-    const offsets: Array<{ x: number; y: number; z: number; r: number }> = [
-      { x: 0, y: 0.5, z: 0, r: 0.55 },
-      { x: 0.45, y: 0.4, z: 0.2, r: 0.4 },
-      { x: -0.35, y: 0.45, z: 0.3, r: 0.42 },
-      { x: 0.1, y: 0.6, z: -0.35, r: 0.38 },
+    // Flat wide cluster: low dark base sphere + lighter side/tip spheres.
+    const offsets: Array<{ x: number; y: number; z: number; r: number; c: [number, number, number] }> = [
+      { x: 0, y: 0.3, z: 0, r: 0.55, c: [0.13, 0.2, 0.09] },
+      { x: 0.5, y: 0.36, z: 0.16, r: 0.44, c: [0.22, 0.33, 0.13] },
+      { x: -0.44, y: 0.4, z: 0.26, r: 0.47, c: [0.2, 0.3, 0.12] },
+      { x: 0.12, y: 0.5, z: -0.42, r: 0.42, c: [0.26, 0.38, 0.15] },
+      { x: -0.1, y: 0.56, z: 0.05, r: 0.38, c: [0.3, 0.42, 0.17] },
     ]
 
     for (const o of offsets) {
-      this.appendIcosphere(positions, indices, o.x, o.y, o.z, o.r, 1)
+      this.appendIcosphere(positions, colors, indices, o.x, o.y, o.z, o.r, 1, o.c)
     }
 
     mesh.setVerticesData('position', positions, false)
+    mesh.setVerticesData('color', colors, false)
     mesh.setIndices(indices)
 
     const material = new StandardMaterial('bushMat', this.scene)
-    material.diffuseColor = new Color3(0.2, 0.28, 0.14)
+    material.diffuseColor = new Color3(1, 1, 1) // vertex colours carry the tint
     material.specularColor = new Color3(0.02, 0.02, 0.02)
     material.backFaceCulling = true
     mesh.material = material
@@ -193,15 +206,42 @@ export class GrassSystem {
     return mesh
   }
 
-  /** Appends a low-subdivision icosphere's vertices/indices to the arrays. */
+  /** Invisible solid cylinders so bushes block movement (one merged pickable mesh). */
+  private buildBushColliders(): Mesh | null {
+    if (this.bushTransforms.length === 0) return null
+    const parts: Mesh[] = []
+    for (let i = 0; i < this.bushTransforms.length; i++) {
+      const t = this.bushTransforms[i]
+      if (!t) continue
+      const h = 1.15 * t.scale
+      const cyl = MeshBuilder.CreateCylinder(
+        `bushCol_${i}`,
+        { diameter: 1.4 * t.scale, height: h, tessellation: 6 },
+        this.scene,
+      )
+      cyl.bakeTransformIntoVertices(Matrix.Translation(t.x, t.y + h * 0.5 - 0.1, t.z))
+      parts.push(cyl)
+    }
+    const merged = Mesh.MergeMeshes(parts, true, true)
+    if (!merged) return null
+    merged.name = 'bushColliders'
+    merged.isVisible = false
+    merged.isPickable = true
+    merged.freezeWorldMatrix()
+    return merged
+  }
+
+  /** Appends a low-subdivision icosphere's vertices/indices (+ flat colour) to the arrays. */
   private appendIcosphere(
     positions: number[],
+    colors: number[],
     indices: number[],
     cx: number,
     cy: number,
     cz: number,
     radius: number,
     subdivisions: number,
+    tint: [number, number, number],
   ): void {
     const sphere = MeshBuilder.CreateIcoSphere('tmp', { radius, subdivisions }, this.scene)
     const sp = sphere.getVerticesData('position')!
@@ -209,6 +249,7 @@ export class GrassSystem {
     const baseIdx = positions.length / 3
     for (let i = 0; i < sp.length; i += 3) {
       positions.push(sp[i] + cx, sp[i + 1] + cy, sp[i + 2] + cz)
+      colors.push(tint[0], tint[1], tint[2], 1)
     }
     for (let i = 0; i < si.length; i++) {
       indices.push(si[i] + baseIdx)
@@ -271,10 +312,17 @@ export class GrassSystem {
     // Exclusion: Command HQ courtyard.
     if (Math.sqrt(x * x + z * z) < HQ_RADIUS) return null
 
-    // Exclusion: NW Airfield.
-    const afDx = x + 380
-    const afDz = z - 380
+    // Exclusion: NW Airfield (the airfield sits around (-265, -300)).
+    const afDx = x + 265
+    const afDz = z + 300
     if (Math.sqrt(afDx * afDx + afDz * afDz) < AIRFIELD_RADIUS) return null
+
+    // Exclusion: open-field cover huts.
+    for (const hut of HUT_ZONES) {
+      const hx = x - hut.x
+      const hz = z - hut.z
+      if (hx * hx + hz * hz < 144) return null
+    }
 
     // Exclusion: Eastern River Valley floor (x 250..350 where y < 3.5).
     if (x > 250 && x < 350 && y < 3.5) return null
@@ -294,13 +342,9 @@ export class GrassSystem {
 
   // --- Thin instance application ---------------------------------
 
-  /** Writes a sliced subset of transforms as a thin-instance matrix buffer. */
-  private applyTransforms(
-    mesh: Mesh,
-    transforms: VegetationTransform[],
-    count: number,
-  ): void {
-    const n = Math.min(count, transforms.length)
+  /** Writes all precomputed transforms as a thin-instance matrix buffer. */
+  private applyTransforms(mesh: Mesh, transforms: VegetationTransform[]): void {
+    const n = transforms.length
     if (n <= 0) {
       mesh.thinInstanceCount = 0
       return
@@ -312,6 +356,7 @@ export class GrassSystem {
 
     for (let i = 0; i < n; i++) {
       const t = transforms[i]
+      if (!t) continue
       Quaternion.FromEulerAnglesToRef(t.rotY, 0, 0, rotQuat)
       Matrix.ComposeToRef(
         new Vector3(t.scale, t.scale, t.scale),

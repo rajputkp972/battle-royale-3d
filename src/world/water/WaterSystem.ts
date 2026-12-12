@@ -234,9 +234,23 @@ export class WaterSystem {
         const xWalkOut = cx + side * 20.6
         const xSkirt = cx + side * 23.0
 
-        const gWalk = this.getHeightAt(xWalkOut, z)
-        const gSkirt = this.getHeightAt(xSkirt, z)
+        const gWalkRaw =
+          (this.getHeightAt(xWalkOut, z - 2.5) +
+            this.getHeightAt(xWalkOut, z) +
+            this.getHeightAt(xWalkOut, z + 2.5)) /
+          3
+        const gSkirtRaw =
+          (this.getHeightAt(xSkirt, z - 2.5) +
+            this.getHeightAt(xSkirt, z) +
+            this.getHeightAt(xSkirt, z + 2.5)) /
+          3
+        // Clamp neighbouring samples towards the centre sample so one odd terrain
+        // triangle cannot spike a single row into a zigzag sawtooth along the bank.
+        const gWalk = (gWalkRaw + this.getHeightAt(xWalkOut, z)) * 0.5
+        const gSkirt = (gSkirtRaw + this.getHeightAt(xSkirt, z)) * 0.5
 
+        // Smooth the walk-top across three z-samples so one odd terrain triangle
+        // cannot spike a single row into a zigzag sawtooth along the bank.
         const topY = Math.max(
           RIVER_WATER_Y + 0.9,
           Math.min(RIVER_WATER_Y + 2.4, gWalk + 0.22),
@@ -245,9 +259,7 @@ export class WaterSystem {
         const skirtY = Math.min(topY - 0.5, gSkirt - 0.9)
 
         const v = (z - zMin) / 8
-
         positions.push(xSkirt, skirtY, z)
-        positions.push(xWalkOut, topY, z)
         positions.push(xLip, topY, z)
         positions.push(xInner, innerY, z)
 

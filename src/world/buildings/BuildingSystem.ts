@@ -138,6 +138,7 @@ export class BuildingSystem {
       paintFor,
     )
     this.buildCommandHqCompound(scene, boundaryParts, roofParts, woodParts)
+    this.buildFieldHuts(scene, paintFor)
 
     this.boundaryWallsMesh =
       Mesh.MergeMeshes(boundaryParts, true, true) ?? (boundaryParts[0] as Mesh)
@@ -255,6 +256,23 @@ export class BuildingSystem {
     mat.emissiveColor = new Color3(color.r * 0.22, color.g * 0.22, color.b * 0.22)
     mat.specularColor = new Color3(0.05, 0.05, 0.05)
     return mat
+  }
+
+  /**
+   * Small enterable field huts scattered across open mid-island fields so long rotations
+   * have cover and loot spots. Positioned to avoid roads, river, airfield and the HQ.
+   * Positions must be mirrored in BuildingPads.ts (HUT_ZONES in GrassSystem too).
+   */
+  private buildFieldHuts(scene: Scene, paintFor: () => Color3): void {
+    const huts: Array<{ x: number; z: number; rot: number }> = [
+      { x: 150, z: 150, rot: 0.3 },
+      { x: -160, z: 145, rot: -0.5 },
+      { x: 145, z: -160, rot: 1.1 },
+      { x: -150, z: -165, rot: 2.2 },
+    ]
+    for (const h of huts) {
+      this.addEnterableHouse(scene, paintFor(), [], [], [], h.x, h.z, 6.5, 5.5, 1, h.rot)
+    }
   }
 
   private addWorldBox(
