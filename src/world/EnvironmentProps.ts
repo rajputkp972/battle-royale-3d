@@ -145,6 +145,14 @@ export class EnvironmentProps {
           },
         )
 
+        // Plants are not solid: the player walks through them
+        if (wrapper && p.foliage) {
+          for (const m of wrapper.getChildMeshes(false)) {
+            m.isPickable = false
+            m.checkCollisions = false
+          }
+        }
+
         if (wrapper && p.file.startsWith('rock_')) {
           // Replace green moss tint with clean grey-brown stone & enable solid collisions
           for (const m of wrapper.getChildMeshes(false)) {
@@ -167,9 +175,9 @@ export class EnvironmentProps {
         }
       }),
     )
-      }
+  }
 
-    private createOrganicBoulder(scene: Scene, seed: number): Mesh {
+  private createOrganicBoulder(scene: Scene, seed: number): Mesh {
     const rock = MeshBuilder.CreatePolyhedron(
       `rockTemplate_${seed}`,
       { type: 2, size: 1.0 },
@@ -391,5 +399,4 @@ export class EnvironmentProps {
 
     return { sandbags: mergedSandbags, barrels: mergedBarrels }
   }
-                             }
-        
+}
