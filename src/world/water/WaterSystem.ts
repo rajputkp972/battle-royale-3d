@@ -260,6 +260,7 @@ export class WaterSystem {
 
         const v = (z - zMin) / 8
         positions.push(xSkirt, skirtY, z)
+        positions.push(xWalkOut, topY, z)
         positions.push(xLip, topY, z)
         positions.push(xInner, innerY, z)
 
