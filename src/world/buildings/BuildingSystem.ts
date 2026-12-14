@@ -513,6 +513,7 @@ export class BuildingSystem {
       this.addLocalBox(ctx, floors, -hw, f1Top, -hd, stairX1 - 0.05, f2FloorY, hd)
       this.addLocalBox(ctx, floors, stairX2 + 0.05, f1Top, -hd, hw, f2FloorY, hd)
       this.addLocalBox(ctx, floors, stairX1 - 0.05, f1Top, -hd, stairX2 + 0.05, f2FloorY, stairZ1 - 0.08)
+      this.addLocalBox(ctx, floors, stairX1 - 0.05, f1Top, stairZ2 + 0.05, stairX2 + 0.05, f2FloorY, hd)
 
       const balcZ = -hd - 1.4
       this.addLocalBox(ctx, floors, -hw * 0.78, f1Top, balcZ, hw * 0.78, f2FloorY, -hd)
