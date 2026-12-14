@@ -32,7 +32,7 @@ export interface CharacterRig {
  */
 export class Character {
   readonly rig: CharacterRig
-  private readonly scene: Scene
+
   private readonly meshes: AbstractMesh[] = []
   private readonly fallbackMeshes: AbstractMesh[] = []
   private readonly materials: StandardMaterial[] = []
@@ -40,7 +40,7 @@ export class Character {
   private disposed = false
 
   constructor(scene: Scene, startPosition: Vector3 = Vector3.Zero()) {
-    this.scene = scene
+  
     const root = new TransformNode('playerRoot', scene)
     root.position.copyFrom(startPosition)
 
