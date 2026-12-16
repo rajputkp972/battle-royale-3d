@@ -12,6 +12,25 @@ import {
 } from '@babylonjs/core'
 import '@babylonjs/loaders/glTF'
 
+export interface GlbBones {
+  hips?: TransformNode
+  spine?: TransformNode
+  spine1?: TransformNode
+  spine2?: TransformNode
+  neck?: TransformNode
+  head?: TransformNode
+  leftUpLeg?: TransformNode
+  leftLeg?: TransformNode
+  leftFoot?: TransformNode
+  rightUpLeg?: TransformNode
+  rightLeg?: TransformNode
+  rightFoot?: TransformNode
+  leftArm?: TransformNode
+  leftForeArm?: TransformNode
+  rightArm?: TransformNode
+  rightForeArm?: TransformNode
+}
+
 export interface CharacterRig {
   root: TransformNode
   pelvis: TransformNode
@@ -23,6 +42,7 @@ export interface CharacterRig {
   rightLegPivot: TransformNode
   visualRoot?: TransformNode
   glbAnimations?: Map<string, AnimationGroup>
+  glbBones?: GlbBones
 }
 
 /**
@@ -164,7 +184,6 @@ export class Character {
 
       container.addAllToScene()
 
-      void scene
       const modelHolder = new TransformNode('swatModelHolder', scene)
       modelHolder.parent = this.rig.visualRoot ?? this.rig.root
 
@@ -216,6 +235,33 @@ export class Character {
 
       if (animMap.size > 0) {
         this.rig.glbAnimations = animMap
+      }
+
+      const boneMap = new Map<string, TransformNode>()
+      for (const tn of container.transformNodes) {
+        const idx = tn.name.lastIndexOf(':')
+        const shortName = (idx >= 0 ? tn.name.slice(idx + 1) : tn.name).toLowerCase()
+        boneMap.set(shortName, tn)
+      }
+      if (boneMap.size > 0) {
+        this.rig.glbBones = {
+          hips: boneMap.get('hips'),
+          spine: boneMap.get('spine'),
+          spine1: boneMap.get('spine1'),
+          spine2: boneMap.get('spine2'),
+          neck: boneMap.get('neck'),
+          head: boneMap.get('head'),
+          leftUpLeg: boneMap.get('leftupleg'),
+          leftLeg: boneMap.get('leftleg'),
+          leftFoot: boneMap.get('leftfoot'),
+          rightUpLeg: boneMap.get('rightupleg'),
+          rightLeg: boneMap.get('rightleg'),
+          rightFoot: boneMap.get('rightfoot'),
+          leftArm: boneMap.get('leftarm'),
+          leftForeArm: boneMap.get('leftforearm'),
+          rightArm: boneMap.get('rightarm'),
+          rightForeArm: boneMap.get('rightforearm'),
+        }
       }
 
       for (const m of this.fallbackMeshes) {

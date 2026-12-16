@@ -137,6 +137,10 @@ export class SkyWeatherSystem {
   private animObserver: Observer<Scene> | null = null
   private currentWeather: WeatherMode = 'clear'
   private animateClouds = true
+  private readonly scratchScale = new Vector3()
+  private readonly scratchRot = new Quaternion()
+  private readonly scratchPos = new Vector3()
+  private readonly scratchMat = new Matrix()
 
   constructor(scene: Scene) {
     this.scene = scene
@@ -327,12 +331,11 @@ export class SkyWeatherSystem {
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i]
       if (!c) continue
-      const m = Matrix.Compose(
-        new Vector3(c.sx, c.sy, c.sz),
-        Quaternion.FromEulerAngles(0, c.rotY, 0),
-        new Vector3(c.x, c.y, c.z),
-      )
-      m.copyToArray(this.cloudMatrices, i * 16)
+      this.scratchScale.set(c.sx, c.sy, c.sz)
+      Quaternion.FromEulerAnglesToRef(0, c.rotY, 0, this.scratchRot)
+      this.scratchPos.set(c.x, c.y, c.z)
+      Matrix.ComposeToRef(this.scratchScale, this.scratchRot, this.scratchPos, this.scratchMat)
+      this.scratchMat.copyToArray(this.cloudMatrices, i * 16)
     }
   }
 

@@ -1,10 +1,19 @@
-import { Scalar, type AnimationGroup } from '@babylonjs/core'
+import {
+  Quaternion,
+  Scalar,
+  type AnimationGroup,
+  type Observer,
+  type Scene,
+  type TransformNode,
+} from '@babylonjs/core'
 import type { CharacterRig } from './Character'
 
-/** How far the prone body is lifted above the ground (metres). Tune if it floats/sinks. */
-const PRONE_GROUND_LIFT = 0.06
+/** How far the prone body is lifted above the ground (metres). */
+const PRONE_GROUND_LIFT = 0.17
 /** Forward pitch (radians) that lays the standing model flat for prone. */
-const PRONE_PITCH = 1.44
+const PRONE_PITCH = 1.49
+/** Vertical visualRoot offset during crouch-walk so feet stay planted when blending walk. */
+const CROUCH_WALK_Y_OFFSET = -0.18
 /** Total airtime of a jump in seconds: 2 * jumpSpeed / gravity (7.4 and 20 in Movement.ts). */
 const JUMP_AIR_TIME = 0.74
 /** Seconds of the Mixamo jump clip skipped at takeoff (its ground wind-up crouch). */
@@ -22,18 +31,31 @@ export type CharacterAnimState =
 /**
  * Animation controller for all 7 locomotion states.
  * Drives the merged Mixamo GLB AnimationGroups (idle, walk, run, jump, crouch)
- * with instant jump takeoff and flat prone alignment.
+ * with crouch-walk leg blending, flat prone crawling, and instant jump takeoff.
  */
 export class CharacterAnimation {
   private readonly rig: CharacterRig
+  private readonly scene: Scene
   private cycle = 0
+  private crawlCycle = 0
+  private proneBlend = 0
   private currentState: CharacterAnimState = 'idle'
+  private isCurrentlyMoving = false
   private activeClipKey = ''
   private readonly clipWeights = new Map<string, number>()
+  private readonly targetWeights = new Map<string, number>()
   private jumpRatio = 1.25
+  private afterAnimObserver: Observer<Scene> | null = null
+
+  // Pre-allocated scratch quaternions for zero-GC prone bone posing
+  private readonly qTarget = new Quaternion()
 
   constructor(rig: CharacterRig) {
     this.rig = rig
+    this.scene = rig.root.getScene()
+    this.afterAnimObserver = this.scene.onAfterAnimationsObservable.add(() => {
+      this.applyPronePoseOverlay()
+    })
   }
 
   getState(): CharacterAnimState {
@@ -43,6 +65,16 @@ export class CharacterAnimation {
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
     const prevState = this.currentState
     this.currentState = state
+    this.isCurrentlyMoving = isMoving
+
+    if (state === 'prone') {
+      this.proneBlend = Math.min(1, this.proneBlend + dt * 10)
+      if (isMoving) {
+        this.crawlCycle += dt * 6.0
+      }
+    } else {
+      this.proneBlend = Math.max(0, this.proneBlend - dt * 12)
+    }
 
     const glbAnims = this.rig.glbAnimations
     if (glbAnims && glbAnims.size > 0) {
@@ -95,14 +127,12 @@ export class CharacterAnimation {
       case 'crouch':
         clipKey = 'crouch'
         loop = true
-        speedRatio = isMoving ? 1.25 : 0.8
+        speedRatio = isMoving ? 1.0 : 0.85
         break
       case 'prone':
-        // Always the straight-legged idle base, pitched flat: the walk clip lifts one
-        // knee into the air while crawling. Speed only slows the idle sway.
         clipKey = 'idle'
         loop = true
-        speedRatio = isMoving ? 0.55 : 0.35
+        speedRatio = isMoving ? 0.5 : 0.35
         break
     }
 
@@ -112,13 +142,22 @@ export class CharacterAnimation {
 
     const firstActivation = this.clipWeights.size === 0
     const enteringJump = state === 'jump' && prevState !== 'jump'
-    const targetGroup = glbAnims.get(clipKey)
+    const crouchWalkBlend = state === 'crouch' && isMoving && glbAnims.has('walk')
 
+    // Build target weights map (supports crouch + walk blend for genuine crouched leg movement)
+    this.targetWeights.clear()
+    if (crouchWalkBlend) {
+      this.targetWeights.set('crouch', 0.48)
+      this.targetWeights.set('walk', 0.52)
+    } else if (clipKey) {
+      this.targetWeights.set(clipKey, 1)
+    }
+
+    const targetGroup = glbAnims.get(clipKey)
     if (targetGroup) {
       let startFrame = targetGroup.from
 
       if (enteringJump) {
-        // Skip the ground wind-up of the clip and stretch the rest to fit the real airtime
         const fps = this.getClipFps(targetGroup)
         const clipSeconds = (targetGroup.to - targetGroup.from) / fps
         const skipSeconds =
@@ -139,11 +178,24 @@ export class CharacterAnimation {
       this.activeClipKey = clipKey
     }
 
+    // Ensure secondary blended walk clip stays playing during crouch-walk
+    if (crouchWalkBlend) {
+      const walkGroup = glbAnims.get('walk')
+      if (walkGroup) {
+        walkGroup.speedRatio = 1.15
+        if (!walkGroup.isPlaying) {
+          walkGroup.start(true, 1.15, walkGroup.from, walkGroup.to, false)
+        }
+      }
+    }
+
     // Snap immediately on jump takeoff; smooth cross-fade on ground transitions
     const weightBlend = firstActivation || enteringJump ? 1 : Math.min(1, dt * 15)
     for (const [key, group] of glbAnims.entries()) {
-      const targetWeight = key === this.activeClipKey ? 1 : 0
-      const prevWeight = this.clipWeights.get(key) ?? (firstActivation && targetWeight === 1 ? 1 : 0)
+      const targetWeight = this.targetWeights.get(key) ?? 0
+      const fallbackPrev =
+        firstActivation && (key === this.activeClipKey || targetWeight > 0) ? targetWeight : 0
+      const prevWeight = this.clipWeights.get(key) ?? fallbackPrev
       const nextWeight = Scalar.Lerp(prevWeight, targetWeight, weightBlend)
       this.clipWeights.set(key, nextWeight)
 
@@ -164,25 +216,89 @@ export class CharacterAnimation {
       let targetRoll = 0
 
       if (state === 'prone') {
-        // Lay flat on the ground. No side roll here: with the body pitched flat,
-        // a roll turns into a left-right swing of the whole body around the feet.
         targetY = PRONE_GROUND_LIFT
         targetPitch = PRONE_PITCH
       } else if (state === 'crouch' && isMoving) {
-        this.cycle += dt * 7.5
-        targetY = Math.abs(Math.sin(this.cycle)) * 0.04
-        targetRoll = Math.cos(this.cycle) * 0.035
+        this.cycle += dt * 7.2
+        targetY = (crouchWalkBlend ? CROUCH_WALK_Y_OFFSET : 0) + Math.abs(Math.sin(this.cycle)) * 0.025
+        targetPitch = 0.1
+        targetRoll = Math.cos(this.cycle) * 0.025
       }
 
       visual.position.y = Scalar.Lerp(visual.position.y, targetY, posBlend)
       visual.rotation.x = Scalar.Lerp(visual.rotation.x, targetPitch, posBlend)
       visual.rotation.z = Scalar.Lerp(visual.rotation.z, targetRoll, posBlend)
     }
+  }
+
+  /**
+   * Keeps Mixamo legs flat & straight on the ground (never bent into the dirt or lifted
+   * in the air), extends toes backward, lifts the head to look forward, and drives flat
+   * army-crawl arm motion while prone.
+   */
+  private applyPronePoseOverlay(): void {
+    if (this.proneBlend <= 0.01) return
+    const bones = this.rig.glbBones
+    if (!bones) return
+
+    const w = this.proneBlend
+    const crawl = this.isCurrentlyMoving ? Math.sin(this.crawlCycle) : 0
+    const crawlAlt = this.isCurrentlyMoving ? Math.cos(this.crawlCycle) : 0
+
+    // Align hips cleanly forward with a subtle horizontal crawl sway (no vertical bounce)
+    this.blendBoneEuler(bones.hips, -Math.PI * 0.5, crawl * 0.06, 0, w)
+
+    // Keep thighs straight and slightly splayed on the ground (180 deg Z flips leg downward in Mixamo)
+    this.blendBoneEuler(bones.leftUpLeg, 0.02, 0, Math.PI - 0.07 + crawl * 0.05, w)
+    this.blendBoneEuler(bones.rightUpLeg, 0.02, 0, Math.PI + 0.07 - crawl * 0.05, w)
+
+    // Straight knees so neither shin/knee lifts into the air nor pushes below ground
+    this.blendBoneEuler(bones.leftLeg, -0.05, 0, 0, w)
+    this.blendBoneEuler(bones.rightLeg, -0.05, 0, 0, w)
+
+    // Extend ankles backward so boots/toes trail flat along the ground (never digging into dirt)
+    this.blendBoneEuler(bones.leftFoot, -0.15, 0, 0, w)
+    this.blendBoneEuler(bones.rightFoot, -0.15, 0, 0, w)
+
+    // Tilt chest/neck/head up so soldier looks forward while lying flat
+    this.blendBoneEuler(bones.spine2, -0.18, 0, 0, w)
+    this.blendBoneEuler(bones.neck, -0.45, 0, 0, w)
+    this.blendBoneEuler(bones.head, -0.35, 0, 0, w)
+
+    // Alternating flat army-crawl arms reaching forward beside the head
+    this.blendBoneEuler(bones.leftArm, -1.0 + crawl * 0.28, crawlAlt * 0.14, 0, w)
+    this.blendBoneEuler(bones.rightArm, -1.0 - crawl * 0.28, -crawlAlt * 0.14, 0, w)
+    this.blendBoneEuler(bones.leftForeArm, -0.8 + crawlAlt * 0.18, 0, -0.4, w)
+    this.blendBoneEuler(bones.rightForeArm, -0.8 - crawlAlt * 0.18, 0, 0.4, w)
+  }
+
+  private blendBoneEuler(
+    node: TransformNode | undefined,
+    rx: number,
+    ry: number,
+    rz: number,
+    weight: number,
+  ): void {
+    if (!node) return
+    Quaternion.RotationYawPitchRollToRef(ry, rx, rz, this.qTarget)
+    if (!node.rotationQuaternion) {
+      node.rotationQuaternion = this.qTarget.clone()
+      return
     }
-    /** Frames-per-second of an animation group (glTF clips are usually 60). */
+    Quaternion.SlerpToRef(node.rotationQuaternion, this.qTarget, weight, node.rotationQuaternion)
+  }
+
+  /** Frames-per-second of an animation group (glTF clips are usually 60). */
   private getClipFps(group: AnimationGroup): number {
     const fps = group.targetedAnimations[0]?.animation.framePerSecond
     return fps && fps > 0 ? fps : 60
+  }
+
+  dispose(): void {
+    if (this.afterAnimObserver) {
+      this.scene.onAfterAnimationsObservable.remove(this.afterAnimObserver)
+      this.afterAnimObserver = null
+    }
   }
 
   private updateProceduralFallback(

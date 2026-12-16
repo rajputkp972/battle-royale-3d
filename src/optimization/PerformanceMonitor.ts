@@ -48,7 +48,11 @@ export class PerformanceMonitor {
 
     const fps = Math.round(this.engine.getFps())
     const frameTime = fps > 0 ? Math.round(1000 / fps) : 0
-    const activeMeshes = this.scene.meshes.filter((m) => m.isVisible).length
+    const meshes = this.scene.meshes
+    let activeMeshes = 0
+    for (let i = 0; i < meshes.length; i++) {
+      if (meshes[i]?.isVisible) activeMeshes++
+    }
     const quality = this.graphics.getQuality()
 
     this.statsLabel.textContent =

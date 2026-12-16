@@ -12,8 +12,8 @@ import type { GraphicsQuality } from '../core/GameConfig'
 const SHADOW_MAP_SIZE_HIGH = 1024
 const SHADOW_MAP_SIZE_MEDIUM = 512
 /** Small kernel = cheaper blur pass; ESM blur is soft anyway. */
-const BLUR_KERNEL_HIGH = 12
-const BLUR_KERNEL_MEDIUM = 8
+const BLUR_KERNEL_HIGH = 8
+const BLUR_KERNEL_MEDIUM = 4
 
 /**
  * Outdoor military daylight rig: a soft hemispheric fill plus an
@@ -85,6 +85,9 @@ export class Lighting {
 
   private applyShadowsEnabled(enabled: boolean): void {
     this.sun.shadowEnabled = enabled
-    this.shadowGenerator.getShadowMap()?.renderList
+    const map = this.shadowGenerator.getShadowMap()
+    if (map) {
+      map.refreshRate = enabled ? 1 : 0
+    }
   }
 }

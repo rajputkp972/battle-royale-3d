@@ -2,6 +2,7 @@ import {
   Color3,
   Mesh,
   MeshBuilder,
+  Observer,
   Scene,
   StandardMaterial,
   Texture,
@@ -42,9 +43,13 @@ export class World {
   private readonly characterAnim: CharacterAnimation
   private readonly movePad: MovePad
   private readonly movement: Movement
+  private loopObserver: Observer<Scene> | null = null
 
   constructor(scene: Scene) {
     this.scene = scene
+    this.scene.skipPointerMovePicking = true
+    this.scene.skipPointerDownPicking = true
+    this.scene.skipPointerUpPicking = true
     this.lighting = new Lighting(scene)
     this.terrain = new TerrainSystem(scene)
     this.camera = new Camera(scene)
@@ -112,7 +117,7 @@ export class World {
   }
 
   private startPlayerLoop(): void {
-    this.scene.onBeforeRenderObservable.add(() => {
+    this.loopObserver = this.scene.onBeforeRenderObservable.add(() => {
       const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() * 0.001)
       this.movement.update(dt)
       this.camera.update(dt)
@@ -282,11 +287,13 @@ export class World {
       { x: -16, z: 10, size: 1.5 },
       { x: 18, z: -7, size: 1.3 },
     ]
-    for (const p of placements) {
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i]
+      if (!p) continue
       const groundY = this.terrain.getHeightAt(p.x, p.z)
       const crate = this.box('crate', p.size, p.size, p.size, mat)
       crate.position.set(p.x, groundY + p.size / 2, p.z)
-      crate.rotation.y = Math.random() * 0.5
+      crate.rotation.y = (i * 0.17) % 0.5
       this.registerShadowCaster(crate)
     }
   }
@@ -325,5 +332,18 @@ export class World {
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
     return mat
   }
-      }
-       
+
+  dispose(): void {
+    if (this.loopObserver) {
+      this.scene.onBeforeRenderObservable.remove(this.loopObserver)
+      this.loopObserver = null
+    }
+    this.characterAnim.dispose()
+    this.movement.dispose()
+    this.camera.dispose()
+    this.movePad.dispose()
+    this.character.dispose()
+    this.skyWeather.dispose()
+    this.water.dispose()
+  }
+}

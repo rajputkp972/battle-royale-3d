@@ -15,8 +15,8 @@ export type PlayerStance = 'stand' | 'crouch' | 'prone'
  * window lintel never traps a player who vaulted onto the sill.
  */
 const PROBE_HEIGHTS: Record<PlayerStance, readonly number[]> = {
-  stand: [0.35, 0.72, 0.94, 1.1],
-  crouch: [0.3, 0.68, 0.94, 1.1],
+  stand: [0.35, 0.74, 1.06],
+  crouch: [0.3, 0.68, 1.02],
   prone: [0.25, 0.5],
 }
 
@@ -244,14 +244,19 @@ export class Movement {
         this.character.position.y = supportY
         this.velocityY = 0
         this.isGrounded = true
+        if (this.fallPeakY !== null) {
+          const fallDistance = this.fallPeakY - supportY
+          if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
+          this.fallPeakY = null
+        }
       }
     } else {
       const dropDist = this.character.position.y - supportY
       if (dropDist > this.maxSnapDown) {
         this.isGrounded = false
         this.velocityY = 0
+        this.fallPeakY = this.character.position.y
       } else {
-        // Landing: convert the fall into damage once the player touches down.
         if (this.fallPeakY !== null) {
           const fallDistance = this.fallPeakY - this.character.position.y
           if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
@@ -267,7 +272,7 @@ export class Movement {
 
   /** Moves forward if free; otherwise slides along the wall. Sub-steps large frames to prevent tunneling. */
   private tryMove(dirX: number, dirZ: number, stepDist: number): boolean {
-    const subSteps = Math.max(1, Math.ceil(stepDist / 0.18))
+    const subSteps = Math.max(1, Math.ceil(stepDist / 0.32))
     const subDist = stepDist / subSteps
     const subReach = subDist + this.reachPadding
     let anyMoved = false
@@ -811,5 +816,9 @@ export class Movement {
     let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI
     if (diff < -Math.PI) diff += Math.PI * 2
     return current + diff * t
+  }
+
+  dispose(): void {
+    this.health.dispose()
   }
 }
