@@ -1,8 +1,8 @@
-import { AbstractMesh, ArcRotateCamera, Ray, Scalar, Scene, Vector3 } from '@babylonjs/core'
+import { AbstractMesh, ArcRotateCamera, Node, Ray, Scalar, Scene, Vector3 } from '@babylonjs/core'
 
 /**
  * Over-the-shoulder Third-Person Camera with smooth player follow
- * and automatic wall, bridge, and terrain-slope collision prevention.
+ * and automatic wall, ceiling, stair, bridge, and terrain-slope collision prevention.
  */
 export class Camera {
   readonly camera: ArcRotateCamera
@@ -12,20 +12,26 @@ export class Camera {
   private followHeightOffset: (() => number) | null = null
 
   private readonly desiredRadius = 5.4
-  private readonly minCollisionRadius = 0.55
+  private readonly minCollisionRadius = 0.16
   private readonly shoulderOffset = 0.42
-  /** Extra gap kept between the camera and a wall (metres). */
-  private readonly wallGap = 0.45
-  /** Sideways spacing of the extra boom rays so the camera cannot clip wall corners. */
-  private readonly boomSpread = 0.34
+  /** Extra gap kept between the camera and a wall/ceiling (metres). */
+  private readonly wallGap = 0.42
+  /** Minimum clearance preserved even in very tight rooms/stairs (metres). */
+  private readonly tightWallGap = 0.18
   private readonly smoothTarget = new Vector3(0, 2, 0)
   private hasInitializedTarget = false
 
   // Re-used objects: nothing is allocated per frame
   private readonly shoulderRay = new Ray(new Vector3(), new Vector3(), 1)
+  private readonly headRay = new Ray(new Vector3(), new Vector3(0, 1, 0), 1)
+  private readonly losRay = new Ray(new Vector3(), new Vector3(), 1)
+  private readonly probeRay = new Ray(new Vector3(), new Vector3(), 1)
   private readonly boomRay = new Ray(new Vector3(), new Vector3(), 1)
   private readonly centerOrigin = new Vector3()
   private readonly dir = new Vector3()
+  private readonly camUp = new Vector3()
+  private readonly rayOrigin = new Vector3()
+  private readonly rayDir = new Vector3()
   private readonly blockerPredicate = (mesh: AbstractMesh): boolean =>
     this.isCameraBlocker(mesh)
 
@@ -39,7 +45,7 @@ export class Camera {
       new Vector3(0, 2, 0),
       scene,
     )
-    this.camera.minZ = 0.15
+    this.camera.minZ = 0.12
     this.camera.maxZ = 1800
     this.camera.lowerRadiusLimit = this.minCollisionRadius
     this.camera.upperRadiusLimit = 7.5
@@ -80,13 +86,59 @@ export class Camera {
     return { forwardX, forwardZ, rightX, rightZ }
   }
 
-  /** Distance to the nearest blocker along the boom, or Infinity if clear. */
-  private boomDistance(ox: number, oy: number, oz: number, length: number): number {
-    this.boomRay.origin.set(ox, oy, oz)
-    this.boomRay.direction.copyFrom(this.dir)
-    this.boomRay.length = length
+  /** Probes a short offset from `t` along `axis * sign` so offset rays never start inside walls. */
+  private safeOffsetDist(
+    tx: number,
+    ty: number,
+    tz: number,
+    ax: number,
+    ay: number,
+    az: number,
+    sign: number,
+    maxDist: number,
+  ): number {
+    this.probeRay.origin.set(tx, ty, tz)
+    this.probeRay.direction.set(ax * sign, ay * sign, az * sign)
+    this.probeRay.length = maxDist + 0.08
+    const hit = this.scene.pickWithRay(this.probeRay, this.blockerPredicate)
+    if (hit && hit.hit && hit.distance > 0.001) {
+      return Math.max(0, Math.min(maxDist, hit.distance - 0.08))
+    }
+    return maxDist
+  }
+
+  /**
+   * Distance projected along `dir` to the nearest blocker along a ray starting at
+   * `t + axis * offset` and fanning outward by `fan` at `len`, or Infinity if clear.
+   */
+  private boomDistance(
+    tx: number,
+    ty: number,
+    tz: number,
+    ax: number,
+    ay: number,
+    az: number,
+    offset: number,
+    fan: number,
+    len: number,
+  ): number {
+    this.rayOrigin.set(tx + ax * offset, ty + ay * offset, tz + az * offset)
+    const vx = this.dir.x * len + ax * fan
+    const vy = this.dir.y * len + ay * fan
+    const vz = this.dir.z * len + az * fan
+    const rayLen = Math.hypot(vx, vy, vz)
+    if (rayLen <= 0.001) return Number.POSITIVE_INFINITY
+
+    const invLen = 1 / rayLen
+    this.rayDir.set(vx * invLen, vy * invLen, vz * invLen)
+    this.boomRay.origin.copyFrom(this.rayOrigin)
+    this.boomRay.direction.copyFrom(this.rayDir)
+    this.boomRay.length = rayLen
+
     const hit = this.scene.pickWithRay(this.boomRay, this.blockerPredicate)
-    if (hit && hit.hit && hit.distance > 0.05) return hit.distance
+    if (hit && hit.hit && hit.distance > 0.001) {
+      return hit.distance * (len / rayLen)
+    }
     return Number.POSITIVE_INFINITY
   }
 
@@ -98,70 +150,131 @@ export class Camera {
     const heightOffset = this.followHeightOffset ? this.followHeightOffset() : 1.55
     const basis = this.getHorizontalBasis()
 
+    // Keep target Y safely below any low ceiling or stair underside
+    let goalY = pos.y + heightOffset
+    const headStartY = pos.y + Math.max(0.28, heightOffset - 0.42)
+    this.headRay.origin.set(pos.x, headStartY, pos.z)
+    this.headRay.length = goalY - headStartY + 0.3
+    const headHit = this.scene.pickWithRay(this.headRay, this.blockerPredicate)
+    if (headHit && headHit.hit && headHit.pickedPoint) {
+      goalY = Math.min(goalY, Math.max(headStartY, headHit.pickedPoint.y - 0.26))
+    }
+
     // Check right-shoulder clearance from player center so target never enters a wall
-    this.centerOrigin.set(pos.x, pos.y + heightOffset, pos.z)
+    this.centerOrigin.set(pos.x, goalY, pos.z)
     let safeShoulder = this.shoulderOffset
     this.shoulderRay.origin.copyFrom(this.centerOrigin)
     this.shoulderRay.direction.set(basis.rightX, 0, basis.rightZ)
-    this.shoulderRay.length = this.shoulderOffset + 0.2
+    this.shoulderRay.length = this.shoulderOffset + 0.28
     const shoulderHit = this.scene.pickWithRay(this.shoulderRay, this.blockerPredicate)
-    if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.05) {
-      safeShoulder = Math.max(0, shoulderHit.distance - 0.2)
+    if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.001) {
+      safeShoulder = Math.max(0, shoulderHit.distance - 0.28)
     }
 
     const goalX = pos.x + basis.rightX * safeShoulder
-    const goalY = pos.y + heightOffset
     const goalZ = pos.z + basis.rightZ * safeShoulder
 
     if (!this.hasInitializedTarget) {
       this.smoothTarget.set(goalX, goalY, goalZ)
       this.hasInitializedTarget = true
     } else {
-      const followBlend = Math.min(1, dt * 16)
+      const followBlend = Math.min(1, dt * 18)
       this.smoothTarget.x = Scalar.Lerp(this.smoothTarget.x, goalX, followBlend)
       this.smoothTarget.y = Scalar.Lerp(this.smoothTarget.y, goalY, followBlend)
       this.smoothTarget.z = Scalar.Lerp(this.smoothTarget.z, goalZ, followBlend)
+
+      // Never let target lag behind a wall, doorframe, or stair edge
+      const dx = this.smoothTarget.x - this.centerOrigin.x
+      const dy = this.smoothTarget.y - this.centerOrigin.y
+      const dz = this.smoothTarget.z - this.centerOrigin.z
+      const dist = Math.hypot(dx, dy, dz)
+      if (dist > 0.02) {
+        this.losRay.origin.copyFrom(this.centerOrigin)
+        this.losRay.direction.set(dx / dist, dy / dist, dz / dist)
+        this.losRay.length = dist + 0.08
+        const losHit = this.scene.pickWithRay(this.losRay, this.blockerPredicate)
+        if (losHit && losHit.hit && losHit.distance > 0.001) {
+          this.smoothTarget.set(goalX, goalY, goalZ)
+        }
+      }
     }
 
     this.camera.target.copyFrom(this.smoothTarget)
 
-    // Direction from target toward camera position
+    // Direction from target toward camera position and orthogonal camera up vector
     const sinB = Math.sin(this.camera.beta)
     const cosB = Math.cos(this.camera.beta)
-    this.dir
-      .set(sinB * Math.cos(this.camera.alpha), cosB, sinB * Math.sin(this.camera.alpha))
-      .normalize()
+    const cosA = Math.cos(this.camera.alpha)
+    const sinA = Math.sin(this.camera.alpha)
+    this.dir.set(sinB * cosA, cosB, sinB * sinA).normalize()
+    this.camUp.set(-cosB * cosA, sinB, -cosB * sinA).normalize()
 
     let targetRadius = this.desiredRadius
 
-    // Wall, bridge, and structure collision: centre ray, two inner side rays and two
-    // outer side rays — five rays total, so a thick wall or boulder can never slip
-    // between the rays and let the camera clip inside.
+    // Clear-origin 5-ray pyramid: probes side/up clearances first so no ray starts inside
+    // a wall, then checks center + left/right/up/down rays with gentle outward fan.
     const t = this.smoothTarget
-    const len = this.desiredRadius + 0.25
-    const inner = this.boomSpread
-    const outer = this.boomSpread * 2.2
-    const nearest = Math.min(
-      this.boomDistance(t.x, t.y, t.z, len),
-      this.boomDistance(t.x + basis.rightX * inner, t.y, t.z + basis.rightZ * inner, len),
-      this.boomDistance(t.x - basis.rightX * inner, t.y, t.z - basis.rightZ * inner, len),
-      this.boomDistance(t.x + basis.rightX * outer, t.y, t.z + basis.rightZ * outer, len),
-      this.boomDistance(t.x - basis.rightX * outer, t.y, t.z - basis.rightZ * outer, len),
+    const len = this.desiredRadius + this.wallGap
+    const safeR = this.safeOffsetDist(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, 1, 0.28)
+    const safeL = this.safeOffsetDist(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, -1, 0.28)
+    const safeU = this.safeOffsetDist(
+      t.x,
+      t.y,
+      t.z,
+      this.camUp.x,
+      this.camUp.y,
+      this.camUp.z,
+      1,
+      0.24,
     )
+    const safeD = this.safeOffsetDist(
+      t.x,
+      t.y,
+      t.z,
+      this.camUp.x,
+      this.camUp.y,
+      this.camUp.z,
+      -1,
+      0.22,
+    )
+
+    const nearest = Math.min(
+      this.boomDistance(t.x, t.y, t.z, 0, 0, 0, 0, 0, len),
+      this.boomDistance(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, safeR, 0.16, len),
+      this.boomDistance(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, -safeL, -0.16, len),
+      this.boomDistance(
+        t.x,
+        t.y,
+        t.z,
+        this.camUp.x,
+        this.camUp.y,
+        this.camUp.z,
+        safeU,
+        0.12,
+        len,
+      ),
+      this.boomDistance(
+        t.x,
+        t.y,
+        t.z,
+        this.camUp.x,
+        this.camUp.y,
+        this.camUp.z,
+        -safeD,
+        -0.1,
+        len,
+      ),
+    )
+
     if (nearest !== Number.POSITIVE_INFINITY) {
-      targetRadius = Math.max(this.minCollisionRadius, nearest - this.wallGap)
-    } else {
-      // Target itself is inside thick geometry (player hugging a wall from the other
-      // side of it): a short probe confirms it and collapses the boom to minimum.
-      if (this.boomDistance(t.x, t.y, t.z, 0.3) !== Number.POSITIVE_INFINITY) {
-        targetRadius = this.minCollisionRadius
-      }
+      const gap = nearest < this.minCollisionRadius + this.wallGap ? this.tightWallGap : this.wallGap
+      targetRadius = Math.max(this.minCollisionRadius, nearest - gap)
     }
 
-    // Prevent camera from dipping under hills or terrain slopes (works even when looking slightly down/up)
+    // Prevent camera from dipping under hills or terrain slopes
     if (this.getHeightAt) {
       const minClearance = 0.52
-      const steps = 4
+      const steps = 5
       for (let i = 1; i <= steps; i++) {
         const testDist = (targetRadius * i) / steps
         const camX = t.x + this.dir.x * testDist
@@ -176,29 +289,62 @@ export class Camera {
       }
     }
 
-    // Snap in quickly when blocked to prevent wall/ground flashes; ease out smoothly when clear
+    // Clamp inward immediately when blocked so walls/slabs never flash on screen;
+    // ease out smoothly when space opens up.
     if (targetRadius < this.camera.radius) {
-      this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * 35))
-      if (this.camera.radius - targetRadius < 0.08) {
-        this.camera.radius = targetRadius
-      }
+      this.camera.radius = targetRadius
     } else {
-      this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * 7))
+      this.camera.radius = Scalar.Lerp(this.camera.radius, targetRadius, Math.min(1, dt * 8))
     }
   }
 
-  /** Walls, buildings and props block the camera. Terrain is handled by the height check above. */
+  /**
+   * Buildings, walls, floors, roofs, stairs and rocks block the camera.
+   * Player, bushes, foliage, water, clouds, sky and terrain are excluded.
+   */
   private isCameraBlocker(mesh: AbstractMesh): boolean {
     if (!mesh.isPickable || !mesh.isEnabled() || !mesh.isVisible) return false
-    const name = mesh.name.toLowerCase()
+    let node: Node | null = mesh
+    while (node) {
+      const n = node.name.toLowerCase()
+      if (
+        n === 'terrain' ||
+        n.includes('water') ||
+        n.includes('cloud') ||
+        n.includes('sky') ||
+        n.includes('player') ||
+        n.includes('char') ||
+        n.includes('swat') ||
+        n.includes('bush') ||
+        n.includes('plant') ||
+        n.includes('shrub') ||
+        n.includes('flower') ||
+        n.includes('petal') ||
+        n.includes('grass') ||
+        n.includes('leaf') ||
+        n.includes('leaves') ||
+        n.includes('foliage') ||
+        n.includes('hedge') ||
+        n.includes('fern') ||
+        n.includes('vine') ||
+        n.includes('weed') ||
+        n === 'green' ||
+        n.endsWith('_green')
+      ) {
+        return false
+      }
+      node = node.parent
+    }
+    const matName = mesh.material?.name?.toLowerCase()
     if (
-      name === 'terrain' ||
-      name.includes('water') ||
-      name.includes('cloud') ||
-      name.includes('sky') ||
-      name.includes('leaf') ||
-      name.includes('leaves') ||
-      name.includes('foliage')
+      matName &&
+      (matName.includes('bush') ||
+        matName.includes('plant') ||
+        matName.includes('foliage') ||
+        matName.includes('leaf') ||
+        matName.includes('flower') ||
+        matName.includes('grass') ||
+        matName === 'green_pbr')
     ) {
       return false
     }
