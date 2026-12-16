@@ -1,4 +1,4 @@
-import { AbstractMesh, Ray, Scene, Vector3 } from '@babylonjs/core'
+import { AbstractMesh, Node, Ray, Scene, Vector3 } from '@babylonjs/core'
 import { Character } from './Character'
 import { CharacterAnimation, CharacterAnimState } from './Animation'
 import { MovePad } from './MovePad'
@@ -10,18 +10,29 @@ export type PlayerStance = 'stand' | 'crouch' | 'prone'
 /**
  * Heights (metres above the feet) at which wall-check rays are fired, per stance.
  * The first (lowest) ray is the "step ray": if it hits a low step, kerb or stair riser the
- * player may walk onto it (see isLowStep). Everything the second ray hits is a real wall.
- * There is deliberately NO head-height ray: a window lintel must not trap a player who
- * vaulted onto the sill.
+ * player may walk onto it (see isLowStep / findStepUpHeight). Upper rays block walls and
+ * iron railings/pipes (0.70m-1.14m). There is deliberately NO head-height wall ray so a
+ * window lintel never traps a player who vaulted onto the sill.
  */
 const PROBE_HEIGHTS: Record<PlayerStance, readonly number[]> = {
-  stand: [0.6, 1.05],
-  crouch: [0.5, 0.85],
-  prone: [0.3, 0.5],
+  stand: [0.35, 0.72, 0.94, 1.1],
+  crouch: [0.3, 0.68, 0.94, 1.1],
+  prone: [0.25, 0.5],
 }
 
-/** Height of the top of the head above the feet while standing (metres). */
-const HEAD_HEIGHT = 1.75
+/** Height of the top of the head above the feet per stance (metres). */
+const STANCE_HEAD_HEIGHT: Record<PlayerStance, number> = {
+  stand: 1.82,
+  crouch: 1.22,
+  prone: 0.68,
+}
+
+/** Safe height above feet where upward headroom checks start, per stance (metres). */
+const STANCE_HEAD_START: Record<PlayerStance, number> = {
+  stand: 0.92,
+  crouch: 0.58,
+  prone: 0.25,
+}
 
 /** Name of the merged invisible tree-trunk collision mesh created in TreeSystem.ts. */
 const TREE_COLLIDER_NAME = 'treeTrunkColliders'
@@ -107,30 +118,50 @@ export class Movement {
     const dt = Math.min(frameDt, 0.05)
     const input = this.movePad.pollInput()
 
-    // Handle stance toggles (Crouch / Prone)
+    // Handle stance toggles (Crouch / Prone) with upward headroom guard
     if (input.crouchToggled) {
-      this.stance = this.stance === 'crouch' ? 'stand' : 'crouch'
-      this.movePad.setStanceHighlight(this.stance)
-      if (this.stance === 'crouch') this.movePad.setSprint(false)
+      if (this.stance === 'crouch') {
+        if (this.canAdoptStance('stand')) {
+          this.stance = 'stand'
+          this.movePad.setStanceHighlight(this.stance)
+        }
+      } else if (this.canAdoptStance('crouch')) {
+        this.stance = 'crouch'
+        this.movePad.setStanceHighlight(this.stance)
+        this.movePad.setSprint(false)
+      }
     }
     if (input.proneToggled) {
-      this.stance = this.stance === 'prone' ? 'stand' : 'prone'
-      this.movePad.setStanceHighlight(this.stance)
-      if (this.stance === 'prone') this.movePad.setSprint(false)
+      if (this.stance === 'prone') {
+        if (this.canAdoptStance('stand')) {
+          this.stance = 'stand'
+          this.movePad.setStanceHighlight(this.stance)
+        }
+      } else {
+        this.stance = 'prone'
+        this.movePad.setStanceHighlight(this.stance)
+        this.movePad.setSprint(false)
+      }
     }
 
-    // Pressing RUN while crouched/prone automatically stands the player up
+    // Pressing RUN while crouched/prone stands the player up only if headroom is clear
     if (input.sprintJustEnabled && this.stance !== 'stand') {
-      this.stance = 'stand'
-      this.movePad.setStanceHighlight(this.stance)
+      if (this.canAdoptStance('stand')) {
+        this.stance = 'stand'
+        this.movePad.setStanceHighlight(this.stance)
+      } else {
+        this.movePad.setSprint(false)
+      }
     }
 
     // Jump: prone stands up first; standing or crouched jumps immediately with zero delay
     if (input.jumpPressed && this.isGrounded) {
       if (this.stance === 'prone') {
-        this.stance = 'stand'
-        this.movePad.setStanceHighlight(this.stance)
-      } else {
+        if (this.canAdoptStance('stand')) {
+          this.stance = 'stand'
+          this.movePad.setStanceHighlight(this.stance)
+        }
+      } else if (this.canAdoptStance('stand')) {
         if (this.stance === 'crouch') {
           this.stance = 'stand'
           this.movePad.setStanceHighlight(this.stance)
@@ -177,7 +208,7 @@ export class Movement {
       )
 
       const stepDist = speed * dt
-      const moved = this.tryMove(dirX, dirZ, stepDist, stepDist + this.reachPadding)
+      const moved = this.tryMove(dirX, dirZ, stepDist)
       this.updateStuckState(dt, moved)
     } else {
       this.stuckTime = 0
@@ -198,11 +229,17 @@ export class Movement {
       if (this.fallPeakY === null || this.character.position.y > this.fallPeakY) {
         this.fallPeakY = this.character.position.y
       }
-      // Head bump: a jump can no longer pass up through a ceiling, floor slab or roof
-      if (this.velocityY > 0 && this.hitsCeiling(this.velocityY * dt)) {
-        this.velocityY = 0
+      // Head bump: clamp upward rise so the head never pokes through ceilings/roofs
+      let deltaY = this.velocityY * dt
+      if (deltaY > 0) {
+        const ceilingY = this.getCeilingHitY(deltaY)
+        if (ceilingY !== null) {
+          const maxFeetY = ceilingY - STANCE_HEAD_HEIGHT[this.stance] - 0.02
+          deltaY = Math.max(0, Math.min(deltaY, maxFeetY - this.character.position.y))
+          this.velocityY = 0
+        }
       }
-      this.character.position.y += this.velocityY * dt
+      this.character.position.y += deltaY
       if (this.character.position.y <= supportY && this.velocityY <= 0) {
         this.character.position.y = supportY
         this.velocityY = 0
@@ -220,7 +257,7 @@ export class Movement {
           if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
           this.fallPeakY = null
         }
-        const blend = Math.min(1, dt * 22)
+        const blend = Math.min(1, dt * (supportY > this.character.position.y ? 32 : 22))
         this.character.position.y += (supportY - this.character.position.y) * blend
       }
     }
@@ -228,26 +265,46 @@ export class Movement {
     this.animation.update(dt, animState, isMoving)
   }
 
-  /** Moves forward if free; otherwise slides along the wall. Returns true if the player moved. */
-  private tryMove(dirX: number, dirZ: number, stepDist: number, reach: number): boolean {
-    if (!this.isBlockedAhead(dirX, dirZ, reach)) {
-      this.applyStep(dirX, dirZ, stepDist)
-      return true
-    }
+  /** Moves forward if free; otherwise slides along the wall. Sub-steps large frames to prevent tunneling. */
+  private tryMove(dirX: number, dirZ: number, stepDist: number): boolean {
+    const subSteps = Math.max(1, Math.ceil(stepDist / 0.18))
+    const subDist = stepDist / subSteps
+    const subReach = subDist + this.reachPadding
+    let anyMoved = false
 
-    const xFirst = Math.abs(dirX) >= Math.abs(dirZ)
-    for (let pass = 0; pass < 2; pass++) {
-      const useX = xFirst ? pass === 0 : pass === 1
-      const comp = useX ? dirX : dirZ
-      if (Math.abs(comp) < 0.25) continue
-      const sx = useX ? Math.sign(comp) : 0
-      const sz = useX ? 0 : Math.sign(comp)
-      if (!this.isBlockedAhead(sx, sz, reach)) {
-        this.applyStep(useX ? dirX : 0, useX ? 0 : dirZ, stepDist)
-        return true
+    for (let s = 0; s < subSteps; s++) {
+      let stepMoved = false
+      if (!this.isBlockedAhead(dirX, dirZ, subDist, subReach)) {
+        this.applyStep(dirX, dirZ, subDist)
+        stepMoved = true
+      } else {
+        const xFirst = Math.abs(dirX) >= Math.abs(dirZ)
+        for (let pass = 0; pass < 2; pass++) {
+          const useX = xFirst ? pass === 0 : pass === 1
+          const comp = useX ? dirX : dirZ
+          if (Math.abs(comp) < 0.25) continue
+          const sx = useX ? Math.sign(comp) : 0
+          const sz = useX ? 0 : Math.sign(comp)
+          if (!this.isBlockedAhead(sx, sz, subDist, subReach)) {
+            this.applyStep(useX ? dirX : 0, useX ? 0 : dirZ, subDist)
+            stepMoved = true
+            break
+          }
+        }
+      }
+      if (!stepMoved) break
+      anyMoved = true
+
+      // Keep feet synced with stairs between sub-steps when sprinting on steep flights
+      if (subSteps > 1 && this.isGrounded && s + 1 < subSteps) {
+        const p = this.character.position
+        const nextSupport = this.getSupportHeight(p.x, p.z, p.y)
+        if (nextSupport > p.y && nextSupport - p.y <= this.maxGroundStepUp + 0.02) {
+          p.y = nextSupport
+        }
       }
     }
-    return false
+    return anyMoved
   }
 
   private applyStep(dirX: number, dirZ: number, stepDist: number): void {
@@ -260,7 +317,7 @@ export class Movement {
     const terrainY = this.getHeightAt(x, z)
     // On the ground only small steps are climbable; mid-jump keeps the longer reach
     const reach = this.isGrounded ? this.maxGroundStepUp : this.maxStepUp
-    const headNeeded = this.stance === 'prone' ? 0.6 : this.stance === 'crouch' ? 1.1 : 1.5
+    const headNeeded = STANCE_HEAD_HEIGHT[this.stance]
     let startY = Math.max(currentY, terrainY) + reach
 
     // A surface without standing room is skipped and we look below it
@@ -275,7 +332,7 @@ export class Movement {
       const isRock = hit.pickedMesh?.name.toLowerCase().includes('rock') ?? false
       const normal = hit.getNormal(true)
       if (!isRock && normal && normal.y <= 0.45) break
-      if (!isRock && y - currentY > 0.3 && !this.hasHeadroom(x, y, z, headNeeded)) {
+      if (!isRock && y > currentY + 0.05 && !this.hasHeadroom(x, y, z, headNeeded)) {
         startY = y - 0.05
         continue
       }
@@ -285,9 +342,29 @@ export class Movement {
     return terrainY
   }
 
-  private hasHeadroom(x: number, floorY: number, z: number, height: number): boolean {
-    this.ceilingRay.origin.set(x, floorY + 0.1, z)
-    this.ceilingRay.length = height - 0.1
+  private canAdoptStance(target: PlayerStance): boolean {
+    if (STANCE_HEAD_HEIGHT[target] <= STANCE_HEAD_HEIGHT[this.stance]) return true
+    const p = this.character.position
+    return this.hasHeadroom(
+      p.x,
+      p.y,
+      p.z,
+      STANCE_HEAD_HEIGHT[target],
+      STANCE_HEAD_START[this.stance],
+    )
+  }
+
+  private hasHeadroom(
+    x: number,
+    floorY: number,
+    z: number,
+    height: number,
+    startOffset?: number,
+  ): boolean {
+    const start =
+      startOffset ?? (height >= 1.5 ? STANCE_HEAD_START.stand : height >= 1.0 ? STANCE_HEAD_START.crouch : STANCE_HEAD_START.prone)
+    this.ceilingRay.origin.set(x, floorY + start, z)
+    this.ceilingRay.length = Math.max(0.1, height - start)
     const hit = this.scene.pickWithRay(this.ceilingRay, this.ceilingPredicate)
     return !(hit && hit.hit)
   }
@@ -302,6 +379,48 @@ export class Movement {
       (m) => m.isPickable && m.name.toLowerCase().includes('rock'),
     )
     return hit && hit.hit && hit.pickedPoint ? hit.pickedPoint.y : null
+  }
+
+  /** True for bush, plant, flower, grass, or foliage meshes (including GLB child meshes). */
+  private isNonSolidVegetation(mesh: AbstractMesh): boolean {
+    let node: Node | null = mesh
+    while (node) {
+      const n = node.name.toLowerCase()
+      if (
+        n.includes('bush') ||
+        n.includes('plant') ||
+        n.includes('shrub') ||
+        n.includes('flower') ||
+        n.includes('petal') ||
+        n.includes('grass') ||
+        n.includes('leaf') ||
+        n.includes('leaves') ||
+        n.includes('foliage') ||
+        n.includes('hedge') ||
+        n.includes('fern') ||
+        n.includes('vine') ||
+        n.includes('weed') ||
+        n === 'green' ||
+        n.endsWith('_green')
+      ) {
+        return true
+      }
+      node = node.parent
+    }
+    const matName = mesh.material?.name?.toLowerCase()
+    if (
+      matName &&
+      (matName.includes('bush') ||
+        matName.includes('plant') ||
+        matName.includes('foliage') ||
+        matName.includes('leaf') ||
+        matName.includes('flower') ||
+        matName.includes('grass') ||
+        matName === 'green_pbr')
+    ) {
+      return true
+    }
+    return false
   }
 
   /**
@@ -320,25 +439,23 @@ export class Movement {
     }
     const name = mesh.name.toLowerCase()
     if (name === 'terrain') return includeTerrain
-    if (
-      name.includes('water') ||
-      name.includes('cloud') ||
-      name.includes('sky') ||
-      name.includes('leaf') ||
-      name.includes('leaves') ||
-      name.includes('foliage')
-    ) {
+    if (name.includes('water') || name.includes('cloud') || name.includes('sky')) {
+      return false
+    }
+    if (this.isNonSolidVegetation(mesh)) {
       return false
     }
     return true
   }
 
   /**
-   * Wall check. A low "step ray" and a waist-height ray (plus left/right at waist height)
-   * stop the player at walls, window sills, balcony rails and crates. Low steps, kerbs and
-   * stair risers are allowed (see isLowStep).
+   * Wall, railing, stairs, and headroom check.
+   * - Dense horizontal rays + upward-angled railing sweeps stop thin iron railings/pipes.
+   * - When grounded and blocked by stairs/steps up to 0.6m, re-tests upper walls/railings
+   *   from the step-up height so house, factory, and watchtower stairs climb smoothly.
+   * - Checks upward headroom ahead so the player's head never clips through ceilings/roofs.
    */
-  private isBlockedAhead(dirX: number, dirZ: number, reach: number): boolean {
+  private isBlockedAhead(dirX: number, dirZ: number, stepDist: number, reach: number): boolean {
     const pos = this.character.position
     const feetY = pos.y
 
@@ -347,27 +464,183 @@ export class Movement {
     // Mid-jump the player is above most window sills; the sill face should not count
     // as a wall then, or vaulting through a window gets stuck inside the frame.
     const allowVault = !this.isGrounded
+    let targetFloorY = feetY
 
-    const sideX = -dirZ * this.bodyRadius
-    const sideZ = dirX * this.bodyRadius
-    let index = 0
-    for (const h of PROBE_HEIGHTS[this.stance]) {
-      const y = feetY + h
-      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach, index === 0 || allowVault)) {
+    if (this.hasWallOrRailingAt(feetY, dirX, dirZ, reach, allowVault, true)) {
+      if (!this.isGrounded) return true
+      const stepY = this.findStepUpHeight(dirX, dirZ)
+      if (stepY === null) return true
+      // Re-test solid upper rays & railings from the step top so walls/railings still block
+      if (this.hasWallOrRailingAt(stepY, dirX, dirZ, reach, false, false)) {
         return true
       }
-      if (index === 1) {
-        const sideAllow = allowVault
-        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach, sideAllow)) {
+      targetFloorY = stepY
+    }
+
+    // Prevent walking/climbing into spaces where the head would poke through a ceiling/roof
+    if (this.isGrounded) {
+      const headProbeDist = Math.min(reach, stepDist + this.bodyRadius)
+      if (
+        !this.hasHeadroom(
+          pos.x + dirX * headProbeDist,
+          targetFloorY,
+          pos.z + dirZ * headProbeDist,
+          STANCE_HEAD_HEIGHT[this.stance],
+        )
+      ) {
+        return true
+      }
+    }
+
+    return false
+  }
+
+  private hasWallOrRailingAt(
+    baseY: number,
+    dirX: number,
+    dirZ: number,
+    reach: number,
+    allowVault: boolean,
+    includeStepRay: boolean,
+  ): boolean {
+    const pos = this.character.position
+    const sideX = -dirZ * this.bodyRadius
+    const sideZ = dirX * this.bodyRadius
+    const heights = PROBE_HEIGHTS[this.stance]
+
+    for (let index = 0; index < heights.length; index++) {
+      if (!includeStepRay && index === 0) continue
+      const y = baseY + heights[index]!
+      const allowStep = (index === 0 && includeStepRay) || allowVault
+      if (this.rayBlocked(pos.x, y, pos.z, dirX, dirZ, reach, allowStep)) {
+        return true
+      }
+      if (index >= 1) {
+        if (this.rayBlocked(pos.x + sideX, y, pos.z + sideZ, dirX, dirZ, reach, allowVault)) {
           return true
         }
-        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach, sideAllow)) {
+        if (this.rayBlocked(pos.x - sideX, y, pos.z - sideZ, dirX, dirZ, reach, allowVault)) {
           return true
         }
       }
-      index++
     }
+
+    // Upward-angled sweep across the railing band catches thin iron pipes at any height
+    if (!allowVault) {
+      const lowH = this.stance === 'prone' ? 0.25 : 0.65
+      const highH = this.stance === 'prone' ? 0.62 : 1.18
+      if (this.railingSweepBlocked(pos.x, baseY, pos.z, dirX, dirZ, reach, lowH, highH)) {
+        return true
+      }
+      if (
+        this.railingSweepBlocked(
+          pos.x + sideX,
+          baseY,
+          pos.z + sideZ,
+          dirX,
+          dirZ,
+          reach,
+          lowH,
+          highH,
+        )
+      ) {
+        return true
+      }
+      if (
+        this.railingSweepBlocked(
+          pos.x - sideX,
+          baseY,
+          pos.z - sideZ,
+          dirX,
+          dirZ,
+          reach,
+          lowH,
+          highH,
+        )
+      ) {
+        return true
+      }
+    }
+
     return false
+  }
+
+  /**
+   * Sweeps an upward-angled ray from baseY + lowH to baseY + highH across `reach` metres.
+   * Any thin horizontal iron railing/pipe in that band is hit on its side or underside.
+   */
+  private railingSweepBlocked(
+    ox: number,
+    baseY: number,
+    oz: number,
+    dx: number,
+    dz: number,
+    reach: number,
+    lowH: number,
+    highH: number,
+  ): boolean {
+    const dy = highH - lowH
+    const len = Math.hypot(reach, dy)
+    if (len <= 0.001) return false
+    const invLen = 1 / len
+    this.wallRay.origin.set(ox, baseY + lowH, oz)
+    this.wallRay.direction.set((dx * reach) * invLen, dy * invLen, (dz * reach) * invLen)
+    this.wallRay.length = len
+    const hit = this.scene.pickWithRay(this.wallRay, this.wallPredicate)
+    if (!hit || !hit.hit || !hit.pickedPoint) return false
+
+    const normal = hit.getNormal(true)
+    if (normal) {
+      // Ensure normal faces against the ray (handles double-sided GLB undersides)
+      if (Vector3.Dot(this.wallRay.direction, normal) > 0) {
+        normal.scaleInPlace(-1)
+      }
+      if (normal.y >= this.walkableNormalY) return false
+    }
+    return true
+  }
+
+  /**
+   * Probes ahead for a valid walkable stair/step tread up to maxGroundStepUp (0.6m) above feetY.
+   * Rejects boulders (keeps rock collision solid) and thin railing pipes (verifies tread depth).
+   */
+  private findStepUpHeight(dx: number, dz: number): number | null {
+    const pos = this.character.position
+    const feetY = pos.y
+    const probeTop = feetY + this.maxGroundStepUp + 0.04
+    const probeLen = this.maxGroundStepUp + 0.08
+    const offsets = [0.14, 0.26, 0.38]
+    let bestY: number | null = null
+
+    for (const off of offsets) {
+      const px = pos.x + dx * off
+      const pz = pos.z + dz * off
+      this.stepRay.origin.set(px, probeTop, pz)
+      this.stepRay.length = probeLen
+      const hit = this.scene.pickWithRay(this.stepRay, this.groundPredicate)
+      if (!hit || !hit.hit || !hit.pickedPoint) continue
+
+      const isRock = hit.pickedMesh?.name.toLowerCase().includes('rock') ?? false
+      if (isRock) continue
+      const normal = hit.getNormal(true)
+      if (normal && normal.y < 0.65) continue
+
+      const y = hit.pickedPoint.y
+      if (y <= feetY + 0.03 || y > feetY + this.maxGroundStepUp + 0.02) continue
+
+      // Confirm solid tread depth (rejects thin horizontal railing pipes over open air)
+      this.stepRay.origin.set(px + dx * 0.08, Math.min(probeTop + 0.35, y + 0.35), pz + dz * 0.08)
+      this.stepRay.length = 0.45
+      const back = this.scene.pickWithRay(this.stepRay, this.groundPredicate)
+      if (!back || !back.hit || !back.pickedPoint) continue
+      if (back.pickedPoint.y < y - 0.08) continue
+
+      if (bestY === null || y > bestY) {
+        bestY = y
+      }
+    }
+
+    return bestY
   }
 
   private rayBlocked(
@@ -391,9 +664,9 @@ export class Movement {
     const normal = hit.getNormal(true)
     if (normal && normal.y >= this.walkableNormalY) return false
 
-    // The mid-jump vault is for window sills, not boulders (player sank into them)
+    // Never bypass steep boulder sides with step-up logic (keeps boulder collision solid)
     const isRock = hit.pickedMesh?.name.toLowerCase().includes('rock') ?? false
-    if (allowLowStep && !(isRock && !this.isGrounded) && this.isLowStep(hit.pickedPoint, dx, dz)) {
+    if (allowLowStep && !isRock && this.isLowStep(hit.pickedPoint, dx, dz)) {
       return false
     }
     return true
@@ -401,16 +674,15 @@ export class Movement {
 
   /**
    * Decides whether the surface hit by the low ray is a small step (a stair riser, kerb or
-   * low ledge) rather than a wall. A step is low: from the ground right in front of it up to
-   * its top is at most 0.6 m. A wall or window sill is taller than that, and when the
-   * down-probe lands below the face height the ray started inside a tall obstacle.
+   * low ledge) rather than a wall or railing. A step is at most 0.6 m above the ground right
+   * in front of it and has a real walkable tread behind the face.
    */
   private isLowStep(point: Vector3, dx: number, dz: number): boolean {
     const hitY = point.y
 
     // Ground right in front of the face (terrain or a floor / previous stair step)
     let frontGround = this.getHeightAt(point.x - dx * 0.1, point.z - dz * 0.1)
-    this.stepRay.origin.set(point.x - dx * 0.1, hitY + 0.02, point.z - dz * 0.1)
+    this.stepRay.origin.set(point.x - dx * 0.1, hitY + 0.05, point.z - dz * 0.1)
     this.stepRay.length = 1.4
     const front = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
     if (front && front.hit && front.pickedPoint) {
@@ -418,37 +690,53 @@ export class Movement {
       if (!n || n.y > 0.45) frontGround = Math.max(frontGround, front.pickedPoint.y)
     }
 
-    // Top of the obstacle: cast straight down from just above the face itself and scan
-    // small offsets back over it. Starting from hitY + 0.02 (not from above the head)
-    // means a ceiling or the underside of an upper stair flight can never be mistaken
-    // for the step's top — a down-ray from that low cannot reach a ceiling at all.
+    if (hitY - frontGround > this.maxGroundStepUp + 0.02) return false
+
+    // Probe down from frontGround + 0.63m (above a <=0.6m step top, but still inside tall walls)
+    const probeStartY = frontGround + this.maxGroundStepUp + 0.03
     const scanOffsets = [0.06, 0.14, 0.24]
     let topY: number | null = null
+    let hitOff = 0
     for (const off of scanOffsets) {
-      this.stepRay.origin.set(point.x + dx * off, hitY + 0.02, point.z + dz * off)
-      this.stepRay.length = 1.2
+      this.stepRay.origin.set(point.x + dx * off, probeStartY, point.z + dz * off)
+      this.stepRay.length = this.maxGroundStepUp + 0.12
       const top = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
       if (!top || !top.hit || !top.pickedPoint) continue
       const tn = top.getNormal(true)
-      if (tn && tn.y <= 0.45) continue
+      if (tn && tn.y <= 0.65) continue
       topY = top.pickedPoint.y
+      hitOff = off
       break
     }
 
     if (topY === null) return false
-    // A down-ray from just above the face cannot legitimately land below it; if it does,
-    // the probe started inside a tall obstacle — treat it as blocked.
+    // A down-ray starting inside a tall wall lands below the hit face — treat as blocked
     if (topY < hitY - 0.03) return false
-    return topY - frontGround <= 0.6
+    if (topY - frontGround > this.maxGroundStepUp + 0.02) return false
+
+    // Confirm solid tread depth behind the edge so thin railing pipes are never climbable
+    this.stepRay.origin.set(
+      point.x + dx * (hitOff + 0.08),
+      topY + 0.35,
+      point.z + dz * (hitOff + 0.08),
+    )
+    this.stepRay.length = 0.45
+    const back = this.scene.pickWithRay(this.stepRay, this.ceilingPredicate)
+    if (!back || !back.hit || !back.pickedPoint || back.pickedPoint.y < topY - 0.08) {
+      return false
+    }
+    return true
   }
 
-  /** True if something solid is directly above the head within `rise` metres. */
-  private hitsCeiling(rise: number): boolean {
+  /** Returns the Y height of any solid ceiling/roof directly above the player within `rise` metres. */
+  private getCeilingHitY(rise: number): number | null {
     const p = this.character.position
-    this.ceilingRay.origin.set(p.x, p.y + HEAD_HEIGHT, p.z)
-    this.ceilingRay.length = rise + 0.12
+    const startOffset = STANCE_HEAD_START[this.stance]
+    const headHeight = STANCE_HEAD_HEIGHT[this.stance]
+    this.ceilingRay.origin.set(p.x, p.y + startOffset, p.z)
+    this.ceilingRay.length = headHeight - startOffset + rise + 0.08
     const hit = this.scene.pickWithRay(this.ceilingRay, this.ceilingPredicate)
-    return !!(hit && hit.hit)
+    return hit && hit.hit && hit.pickedPoint ? hit.pickedPoint.y : null
   }
 
   /** True when walls are right next to the player in (almost) every direction: stuck inside. */
