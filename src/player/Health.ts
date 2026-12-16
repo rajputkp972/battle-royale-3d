@@ -21,7 +21,7 @@ export class Health {
   constructor() {
     this.wrap = document.createElement('div')
     this.wrap.style.cssText =
-      'position:fixed;top:44px;left:50%;transform:translateX(-50%);width:180px;height:18px;' +
+      'position:fixed;top:38px;left:8px;width:152px;height:18px;' +
       'border-radius:9px;border:1.5px solid rgba(255,255,255,0.38);background:rgba(10,14,18,0.68);' +
       'z-index:45;pointer-events:none;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.35);' +
       'transition:border-color 0.2s,transform 0.15s;'
@@ -70,14 +70,14 @@ export class Health {
 
   private triggerDamageFlash(): void {
     this.wrap.style.borderColor = '#ff5a5a'
-    this.wrap.style.transform = 'translateX(-50%) scale(1.06)'
+    this.wrap.style.transform = 'scale(1.05)'
     if (this.flashTimer !== null) {
       window.clearTimeout(this.flashTimer)
     }
     this.flashTimer = window.setTimeout(() => {
       this.flashTimer = null
       this.wrap.style.borderColor = 'rgba(255,255,255,0.38)'
-      this.wrap.style.transform = 'translateX(-50%) scale(1)'
+      this.wrap.style.transform = 'scale(1)'
     }, 220)
   }
 

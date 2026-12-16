@@ -14,6 +14,7 @@ import {
 } from '@babylonjs/core'
 import '@babylonjs/loaders/glTF'
 import type { GraphicsQuality } from '../../core/GameConfig'
+import { getRiverCenterX } from '../terrain/TerrainSystem'
 
 interface TreePlacement {
   x: number
@@ -348,10 +349,6 @@ export class TreeSystem {
     }
 
     return parts
-      }
-
-  private getRiverCenterX(z: number): number {
-    return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
   }
 
   private generateGlbForest(): {
@@ -400,7 +397,7 @@ export class TreeSystem {
       for (const zone of noTreeZones) {
         if (Math.hypot(x - zone.x, z - zone.z) < zone.r) return null
       }
-      if (Math.abs(x - this.getRiverCenterX(z)) < 36) return null
+      if (Math.abs(x - getRiverCenterX(z)) < 36) return null
       if (Math.abs(z) < 13 && x > -440 && x < 465) return null
       if (Math.abs(x) < 13 && z > -430 && z < 435) return null
       if (Math.abs(z - 260) < 12 && x > -350 && x < 455) return null

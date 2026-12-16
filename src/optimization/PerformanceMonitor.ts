@@ -56,7 +56,7 @@ export class PerformanceMonitor {
     const quality = this.graphics.getQuality()
 
     this.statsLabel.textContent =
-      `FPS ${fps} | ${frameTime}ms | Meshes ${activeMeshes} | Quality: ${QUALITY_LABEL[quality]}`
+      `FPS ${fps} | ${frameTime}ms | ${activeMeshes}M | ${QUALITY_LABEL[quality]}`
   }
 
   /** Removes the overlay from the DOM. */
@@ -69,17 +69,17 @@ export class PerformanceMonitor {
     div.setAttribute('data-debug-hud', 'true')
     Object.assign(div.style, {
       position: 'fixed',
-      top: '8px',
-      left: '8px',
-      maxWidth: 'calc(100vw - 16px)',
+      top: '6px',
+      left: '6px',
+      maxWidth: 'calc(100vw - 12px)',
       zIndex: '9999',
       display: 'flex',
-      flexWrap: 'wrap',
+      flexWrap: 'nowrap',
       alignItems: 'center',
       gap: '6px',
-      padding: '5px 8px',
+      padding: '4px 8px',
       borderRadius: '999px',
-      backgroundColor: 'rgba(10, 12, 18, 0.6)',
+      backgroundColor: 'rgba(10, 12, 18, 0.62)',
       color: '#e8edf5',
       fontFamily:
         "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",

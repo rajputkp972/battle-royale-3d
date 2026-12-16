@@ -362,7 +362,7 @@ export class SkyWeatherSystem {
     btn.type = 'button'
     btn.textContent = 'Weather: Clear'
     btn.style.cssText =
-      'position:fixed;right:12px;top:62px;z-index:35;padding:5px 11px;border-radius:14px;border:1px solid rgba(255,255,255,0.32);background:rgba(15,24,36,0.62);color:#eef6ff;font-family:monospace;font-size:12px;font-weight:600;backdrop-filter:blur(4px);cursor:pointer;touch-action:manipulation;'
+      'position:fixed;right:8px;top:38px;z-index:35;padding:4px 10px;border-radius:14px;border:1px solid rgba(255,255,255,0.32);background:rgba(15,24,36,0.62);color:#eef6ff;font-family:monospace;font-size:11px;font-weight:600;backdrop-filter:blur(4px);cursor:pointer;touch-action:manipulation;'
     btn.addEventListener('click', () => {
       const idx = WEATHER_ORDER.indexOf(this.currentWeather)
       const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length] ?? 'clear'

@@ -1,8 +1,10 @@
 import {
   Color3,
+  Matrix,
   Mesh,
   MeshBuilder,
   Observer,
+  Quaternion,
   Scene,
   StandardMaterial,
   Texture,
@@ -43,6 +45,7 @@ export class World {
   private readonly characterAnim: CharacterAnimation
   private readonly movePad: MovePad
   private readonly movement: Movement
+  private readonly sharedTextures: Texture[] = []
   private loopObserver: Observer<Scene> | null = null
 
   constructor(scene: Scene) {
@@ -105,6 +108,10 @@ export class World {
 
   applyGraphicsQuality(quality: GraphicsQuality): void {
     const preset = GraphicsPresets[quality]
+    const aniso = quality === 'low' ? 1 : quality === 'medium' ? 4 : 8
+    for (const tex of this.sharedTextures) {
+      tex.anisotropicFilteringLevel = aniso
+    }
     this.lighting.setShadowsEnabled(preset.shadowsEnabled)
     this.lighting.setQuality(quality)
     this.grass.setQuality(quality)
@@ -129,6 +136,7 @@ export class World {
     const soilTex = new Texture('/assets/textures/soil.jpg', this.scene)
     soilTex.uScale = 95
     soilTex.vScale = 95
+    this.sharedTextures.push(soilTex)
 
     for (const mesh of this.scene.meshes) {
       if (
@@ -156,53 +164,67 @@ export class World {
     const mat = this.sharedTexturedMaterial(
       'concreteMat',
       '/assets/textures/wall.jpg',
-      2,
-      new Color3(0.92, 0.9, 0.86),
+      1,
+      new Color3(0.84, 0.82, 0.78),
     )
+    const trimMat = this.sharedFlatMaterial('bunkerTrimMat', new Color3(0.28, 0.27, 0.25))
     const w = 12
     const d = 9
     const h = 4.5
     const wallT = 0.4
     const groundY = this.terrain.getHeightAt(origin.x, origin.z)
 
-    const floor = this.box('bunkerFloor', w, 0.2, d, mat)
-    floor.position.set(origin.x, groundY + 0.1, origin.z)
+    const floor = this.worldUvBox('bunkerFloor', w, 0.3, d, mat)
+    floor.position.set(origin.x, groundY + 0.05, origin.z)
     floor.receiveShadows = true
 
-    const roof = this.box('bunkerRoof', w, 0.3, d, mat)
-    roof.position.set(origin.x, groundY + h, origin.z)
+    const roof = this.worldUvBox('bunkerRoof', w + 0.16, 0.3, d + 0.16, mat)
+    roof.position.set(origin.x, groundY + h + 0.15, origin.z)
     this.registerShadowCaster(roof)
 
-    // Front wall split into two segments, leaving an open doorway in the middle.
+    // Keep walls strictly between floor top (0.20) and roof bottom (h) and inset side walls
+    // from front/back walls so corner/seam faces never overlap or Z-fight.
     const doorHalf = 1.3
     const frontSegW = (w - doorHalf * 2) / 2
     const frontZ = -d / 2
+    const wallH = h - 0.22
+    const wallCenterY = groundY + 0.21 + wallH * 0.5
     const wallSpecs = [
       { x: -(doorHalf + frontSegW / 2), z: frontZ, width: frontSegW, depth: wallT },
       { x: doorHalf + frontSegW / 2, z: frontZ, width: frontSegW, depth: wallT },
       { x: 0, z: d / 2, width: w, depth: wallT },
-      { x: -w / 2, z: 0, width: wallT, depth: d },
-      { x: w / 2, z: 0, width: wallT, depth: d },
+      { x: -w / 2, z: 0, width: wallT, depth: d - wallT - 0.02 },
+      { x: w / 2, z: 0, width: wallT, depth: d - wallT - 0.02 },
     ]
     for (const s of wallSpecs) {
-      const wall = this.box('bunkerWall', s.width, h, s.depth, mat)
-      wall.position.set(origin.x + s.x, groundY + h / 2, origin.z + s.z)
+      const wall = this.worldUvBox('bunkerWall', s.width, wallH, s.depth, mat)
+      wall.position.set(origin.x + s.x, wallCenterY, origin.z + s.z)
       this.registerShadowCaster(wall)
     }
 
-    // Lintel above the doorway keeps the roof line solid.
-    const lintel = this.box('bunkerLintel', doorHalf * 2, 0.9, wallT, mat)
-    lintel.position.set(origin.x, groundY + h - 0.45, origin.z + frontZ)
+    // Lintel cleanly recessed from roof/jambs (no overlap) + distinct doorway frame
+    const lintelH = 0.88
+    const lintel = this.worldUvBox('bunkerLintel', doorHalf * 2 - 0.02, lintelH, wallT, mat)
+    lintel.position.set(origin.x, groundY + h - 0.01 - lintelH * 0.5, origin.z + frontZ)
     this.registerShadowCaster(lintel)
+
+    const doorH = h - lintelH - 0.24
+    const leftJamb = this.box('bunkerDoorFrameL', 0.1, doorH, wallT + 0.05, trimMat)
+    leftJamb.position.set(origin.x - doorHalf + 0.05, groundY + 0.21 + doorH * 0.5, origin.z + frontZ)
+    const rightJamb = this.box('bunkerDoorFrameR', 0.1, doorH, wallT + 0.05, trimMat)
+    rightJamb.position.set(origin.x + doorHalf - 0.05, groundY + 0.21 + doorH * 0.5, origin.z + frontZ)
+    const topFrame = this.box('bunkerDoorFrameTop', doorHalf * 2 + 0.16, 0.1, wallT + 0.05, trimMat)
+    topFrame.position.set(origin.x, groundY + 0.21 + doorH + 0.04, origin.z + frontZ)
   }
 
   private createWatchtower(origin: Vector3): void {
     const mat = this.sharedTexturedMaterial(
       'towerMat',
       '/assets/textures/wood.jpg',
-      2,
-      new Color3(0.92, 0.88, 0.82),
+      1,
+      new Color3(0.88, 0.83, 0.76),
     )
+    const railMat = this.sharedFlatMaterial('towerSteelRailMat', new Color3(0.24, 0.26, 0.29))
     const footprint = 6
     const platformHeight = 7
     const pillarSize = 0.5
@@ -215,12 +237,12 @@ export class World {
       { x: footprint / 2, z: footprint / 2 },
     ]
     for (const o of offsets) {
-      const pillar = this.box('towerPillar', pillarSize, platformHeight, pillarSize, mat)
-      pillar.position.set(origin.x + o.x, groundY + platformHeight / 2, origin.z + o.z)
+      const pillar = this.worldUvBox('towerPillar', pillarSize, platformHeight + 0.4, pillarSize, mat)
+      pillar.position.set(origin.x + o.x, groundY + (platformHeight - 0.4) * 0.5, origin.z + o.z)
       this.registerShadowCaster(pillar)
     }
 
-    const platform = this.box(
+    const platform = this.worldUvBox(
       'towerPlatform',
       footprint + pillarSize,
       0.4,
@@ -230,22 +252,67 @@ export class World {
     platform.position.set(origin.x, groundY + platformHeight, origin.z)
     this.registerShadowCaster(platform)
 
-    const railH = 1.0
+    // Leave a 1.8m stair entry opening on the -Z courtyard side (x = -0.9..+0.9) so stairs
+    // stay clear of the HQ south compound wall at z = 38, and guard all other sides.
+    const railH = 1.02
+    const sideSegW = (footprint - 1.8) * 0.5
     const railSpecs = [
-      { x: 0, z: -footprint / 2, width: footprint, depth: 0.15 },
-      { x: 0, z: footprint / 2, width: footprint, depth: 0.15 },
-      { x: -footprint / 2, z: 0, width: 0.15, depth: footprint },
-      { x: footprint / 2, z: 0, width: 0.15, depth: footprint },
+      { x: 0, z: footprint / 2, width: footprint - 0.52, depth: 0.14 },
+      { x: -(0.9 + sideSegW * 0.5), z: -footprint / 2, width: sideSegW, depth: 0.14 },
+      { x: 0.9 + sideSegW * 0.5, z: -footprint / 2, width: sideSegW, depth: 0.14 },
+      { x: -footprint / 2, z: 0, width: 0.14, depth: footprint - 0.52 },
+      { x: footprint / 2, z: 0, width: 0.14, depth: footprint - 0.52 },
     ]
+    const railParts: Mesh[] = []
     for (const r of railSpecs) {
-      const rail = this.box('towerRail', r.width, railH, r.depth, mat)
+      const rail = this.worldUvBox('towerRail', r.width, railH, r.depth, mat)
       rail.position.set(
         origin.x + r.x,
-        groundY + platformHeight + railH / 2,
+        groundY + platformHeight + 0.21 + railH / 2,
         origin.z + r.z,
       )
       this.registerShadowCaster(rail)
+      railParts.push(rail)
     }
+
+    // Climbable wooden stairs + top landing + iron handrails leading up to the -Z opening
+    const topLanding = this.worldUvBox('towerStairLanding', 2.0, 0.34, 1.3, mat)
+    topLanding.position.set(origin.x, groundY + platformHeight + 0.03, origin.z - footprint * 0.5 - 0.98)
+    this.registerShadowCaster(topLanding)
+
+    const stepCount = 22
+    const zStart = origin.z - footprint * 0.5 - 8.6
+    const zEnd = origin.z - footprint * 0.5 - 1.64
+    for (let i = 0; i < stepCount; i++) {
+      const t = (i + 1) / stepCount
+      const stepY = groundY + (platformHeight + 0.2) * t
+      const stepZ = zStart + (zEnd - zStart) * t
+      const step = this.worldUvBox(`towerStep_${i}`, 1.72, 0.22, 0.38, mat)
+      step.position.set(origin.x, stepY - 0.11, stepZ)
+      this.registerShadowCaster(step)
+    }
+
+    const slopeDz = zEnd - zStart
+    const slopeDy = platformHeight + 0.2
+    const slopeLen = Math.hypot(slopeDz, slopeDy)
+    const slopeAngle = Math.atan2(slopeDy, slopeDz)
+    const midY = groundY + slopeDy * 0.5 + 0.95
+    const midZ = (zStart + zEnd) * 0.5
+    for (const side of [-0.9, 0.9]) {
+      const handrail = MeshBuilder.CreateBox('towerHandrail', { width: 0.08, height: 0.08, depth: slopeLen + 0.3 }, this.scene)
+      handrail.bakeTransformIntoVertices(
+        Matrix.Compose(
+          Vector3.One(),
+          Quaternion.FromEulerAngles(-slopeAngle, 0, 0),
+          new Vector3(origin.x + side, midY, midZ),
+        ),
+      )
+      handrail.material = railMat
+      // End landing side guards so player can't walk off the sides of the top landing
+      const topGuard = this.box('towerTopGuard', 0.08, 1.0, 1.3, railMat)
+      topGuard.position.set(origin.x + side, groundY + platformHeight + 0.72, origin.z - footprint * 0.5 - 0.98)
+    }
+    void railParts
   }
 
   private createCoverBarriers(): void {
@@ -253,7 +320,7 @@ export class World {
       'barrierMat',
       '/assets/textures/wall.jpg',
       1,
-      new Color3(0.88, 0.86, 0.82),
+      new Color3(0.78, 0.76, 0.71),
     )
     const placements: Array<{ x: number; z: number; rot: number }> = [
       { x: -8, z: 4, rot: 0.2 },
@@ -265,7 +332,7 @@ export class World {
     ]
     for (const p of placements) {
       const groundY = this.terrain.getHeightAt(p.x, p.z)
-      const barrier = this.box('barrier', 4, 1.2, 0.8, mat)
+      const barrier = this.worldUvBox('barrier', 4, 1.2, 0.8, mat)
       barrier.position.set(p.x, groundY + 0.6, p.z)
       barrier.rotation.y = p.rot
       this.registerShadowCaster(barrier)
@@ -273,12 +340,13 @@ export class World {
   }
 
   private createCrates(): void {
-    const mat = this.sharedTexturedMaterial(
+    const crateMat = this.sharedTexturedMaterial(
       'crateMat',
       '/assets/textures/wood.jpg',
       1,
-      new Color3(0.95, 0.92, 0.88),
+      new Color3(0.92, 0.86, 0.76),
     )
+    const battenMat = this.sharedFlatMaterial('crateBattenMat', new Color3(0.24, 0.19, 0.13))
     const placements: Array<{ x: number; z: number; size: number }> = [
       { x: -5, z: -3, size: 1.4 },
       { x: -3.6, z: -2.2, size: 1.0 },
@@ -290,12 +358,89 @@ export class World {
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       if (!p) continue
+      const s = p.size
       const groundY = this.terrain.getHeightAt(p.x, p.z)
-      const crate = this.box('crate', p.size, p.size, p.size, mat)
-      crate.position.set(p.x, groundY + p.size / 2, p.z)
-      crate.rotation.y = (i * 0.17) % 0.5
-      this.registerShadowCaster(crate)
+      const rot = (i * 0.17) % 0.5
+      const cy = groundY + s * 0.5
+      const parts: Mesh[] = []
+
+      const core = MeshBuilder.CreateBox(`crateCore_${i}`, { width: s - 0.06, height: s - 0.06, depth: s - 0.06 }, this.scene)
+      this.applyBoxWorldUvs(core, s - 0.06, s - 0.06, s - 0.06, 0.85)
+      core.material = crateMat
+      core.position.set(p.x, cy, p.z)
+      core.rotation.y = rot
+      this.registerShadowCaster(core)
+
+      // Outer wooden/steel reinforcement ribs (separated cleanly from core so zero Z-fighting)
+      const frameParts: Mesh[] = []
+      const strip = Math.max(0.08, s * 0.09)
+      const hs = s * 0.5
+      const addPart = (w: number, h: number, d: number, lx: number, ly: number, lz: number): void => {
+        const b = MeshBuilder.CreateBox('crateTrim', { width: w, height: h, depth: d }, this.scene)
+        b.bakeTransformIntoVertices(Matrix.Translation(lx, ly, lz))
+        frameParts.push(b)
+      }
+      for (const sx of [-hs + strip * 0.5, hs - strip * 0.5]) {
+        for (const sz of [-hs + strip * 0.5, hs - strip * 0.5]) {
+          addPart(strip, s, strip, sx, 0, sz)
+        }
+      }
+      for (const sy of [-hs + strip * 0.5, hs - strip * 0.5]) {
+        addPart(s - strip * 2 - 0.01, strip, strip, 0, sy, -hs + strip * 0.5)
+        addPart(s - strip * 2 - 0.01, strip, strip, 0, sy, hs - strip * 0.5)
+        addPart(strip, strip, s - strip * 2 - 0.01, -hs + strip * 0.5, sy, 0)
+        addPart(strip, strip, s - strip * 2 - 0.01, hs - strip * 0.5, sy, 0)
+      }
+      const mergedTrim = Mesh.MergeMeshes(frameParts, true, true)
+      if (mergedTrim) {
+        mergedTrim.name = `crateFrame_${i}`
+        mergedTrim.material = battenMat
+        mergedTrim.position.set(p.x, cy, p.z)
+        mergedTrim.rotation.y = rot
+        mergedTrim.isPickable = false
+      }
+      void parts
     }
+  }
+
+  private worldUvBox(
+    name: string,
+    w: number,
+    h: number,
+    d: number,
+    mat: StandardMaterial,
+  ): Mesh {
+    const mesh = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, this.scene)
+    this.applyBoxWorldUvs(mesh, w, h, d, 0.5)
+    mesh.material = mat
+    return mesh
+  }
+
+  private applyBoxWorldUvs(mesh: Mesh, w: number, h: number, d: number, tilePerMetre: number): void {
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
+    const normals = mesh.getVerticesData(VertexBuffer.NormalKind)
+    const uvs = mesh.getVerticesData(VertexBuffer.UVKind)
+    if (!positions || !normals || !uvs) return
+    for (let i = 0; i < uvs.length; i += 2) {
+      const v = (i / 2) * 3
+      const nx = Math.abs(normals[v] ?? 0)
+      const ny = Math.abs(normals[v + 1] ?? 0)
+      const nz = Math.abs(normals[v + 2] ?? 0)
+      const px = (positions[v] ?? 0) + w * 0.5
+      const py = (positions[v + 1] ?? 0) + h * 0.5
+      const pz = (positions[v + 2] ?? 0) + d * 0.5
+      if (ny >= nx && ny >= nz) {
+        uvs[i] = px * tilePerMetre
+        uvs[i + 1] = pz * tilePerMetre
+      } else if (nx >= nz) {
+        uvs[i] = pz * tilePerMetre
+        uvs[i + 1] = py * tilePerMetre
+      } else {
+        uvs[i] = px * tilePerMetre
+        uvs[i + 1] = py * tilePerMetre
+      }
+    }
+    mesh.setVerticesData(VertexBuffer.UVKind, uvs)
   }
 
   private box(
@@ -314,6 +459,16 @@ export class World {
     this.lighting.addShadowCaster(mesh)
   }
 
+  private sharedFlatMaterial(name: string, color: Color3): StandardMaterial {
+    const existing = this.scene.getMaterialByName(name) as StandardMaterial | null
+    if (existing) return existing
+    const mat = new StandardMaterial(name, this.scene)
+    mat.diffuseColor = color
+    mat.emissiveColor = color.scale(0.14)
+    mat.specularColor = new Color3(0.06, 0.06, 0.06)
+    return mat
+  }
+
   private sharedTexturedMaterial(
     name: string,
     texUrl: string,
@@ -326,9 +481,12 @@ export class World {
     const tex = new Texture(texUrl, this.scene)
     tex.uScale = uvRepeat
     tex.vScale = uvRepeat
+    tex.wrapU = Texture.WRAP_ADDRESSMODE
+    tex.wrapV = Texture.WRAP_ADDRESSMODE
+    this.sharedTextures.push(tex)
     mat.diffuseTexture = tex
     mat.diffuseColor = tint
-    mat.emissiveColor = new Color3(0.12, 0.11, 0.1)
+    mat.emissiveColor = new Color3(0.09, 0.08, 0.075)
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
     return mat
   }

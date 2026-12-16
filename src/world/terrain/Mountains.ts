@@ -103,14 +103,14 @@ function computeExclusion(x: number, z: number): number {
   // Command HQ central plateau (radius ~105m).
   mask *= smoothZoneMask(x, z, 0, 0, 75, 105)
 
-  // North-West Airfield strip (-380, 380).
-  mask *= smoothZoneMask(x, z, -380, 380, 100, 140)
+  // North-West Airfield strip (-265, -300).
+  mask *= smoothZoneMask(x, z, -265, -300, 100, 140)
 
-  // South Cargo Port (0, -400).
-  mask *= smoothZoneMask(x, z, 0, -400, 80, 120)
+  // South Supply Port (0, 385).
+  mask *= smoothZoneMask(x, z, 0, 385, 80, 120)
 
-  // South-East Crossroads Town (360, -340).
-  mask *= smoothZoneMask(x, z, 360, -340, 80, 120)
+  // East Village (405, 0).
+  mask *= smoothZoneMask(x, z, 405, 0, 80, 120)
 
   // Eastern River Valley channel (x ~260..340, full z range).
   if (x > 220 && x < 380) {

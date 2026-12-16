@@ -9,6 +9,7 @@ import {
   Vector3,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
+import { BUILDING_PADS } from '../terrain/BuildingPads'
 import { TERRAIN_SIZE } from '../terrain/TerrainSystem'
 
 /**
@@ -309,13 +310,35 @@ export class GrassSystem {
       (2 * s)
     if (grad > MAX_SLOPE) return null
 
-    // Exclusion: Command HQ courtyard.
+    // Exclusion: Command HQ courtyard, East Village plaza, South Port, NW Airfield.
     if (Math.sqrt(x * x + z * z) < HQ_RADIUS) return null
+    if (x > 362 && x < 450 && z > -54 && z < 58) return null
+    if (Math.abs(x) < 62 && z > 356 && z < 418) return null
 
-    // Exclusion: NW Airfield (the airfield sits around (-265, -300)).
     const afDx = x + 265
     const afDz = z + 300
     if (Math.sqrt(afDx * afDx + afDz * afDz) < AIRFIELD_RADIUS) return null
+
+    // Exclusion: main cross-island roads so bushes never block asphalt.
+    if (Math.abs(z) < 7.5 && x > -435 && x < 460) return null
+    if (Math.abs(x) < 7.5 && z > -425 && z < 430) return null
+    if (Math.abs(z - 260) < 6.8 && x > -345 && x < 450) return null
+
+    // Exclusion: ALL code-built & GLB building pads (interiors + yards/steps).
+    for (let i = 0; i < BUILDING_PADS.length; i++) {
+      const p = BUILDING_PADS[i]
+      if (!p) continue
+      const dx = x - p.x
+      const dz = z - p.z
+      const padMargin = 2.0
+      const maxR = p.hx + p.hz + padMargin
+      if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue
+      const cos = Math.cos(p.rot)
+      const sin = Math.sin(p.rot)
+      const lx = Math.abs(dx * cos - dz * sin)
+      const lz = Math.abs(dx * sin + dz * cos)
+      if (lx < p.hx + padMargin && lz < p.hz + padMargin) return null
+    }
 
     // Exclusion: open-field cover huts.
     for (const hut of HUT_ZONES) {

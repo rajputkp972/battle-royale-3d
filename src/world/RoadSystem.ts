@@ -11,6 +11,7 @@ import {
   VertexData,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../core/GameConfig'
+import { getRiverCenterX } from './terrain/TerrainSystem'
 
 interface BridgeSpec {
   z: number
@@ -71,12 +72,8 @@ export class RoadSystem {
     this.bridgeRailMesh.setEnabled(true)
   }
 
-  private getRiverCenterX(z: number): number {
-    return 290 + Math.sin(z * 0.0085) * 34 + Math.cos(z * 0.019) * 14
-  }
-
   private computeBridgeSpec(z: number): BridgeSpec {
-    const cx = this.getRiverCenterX(z)
+    const cx = getRiverCenterX(z)
     const westBank = this.getHeightAt(cx - 28, z)
     const eastBank = this.getHeightAt(cx + 28, z)
     const centerBed = this.getHeightAt(cx, z)
@@ -114,7 +111,7 @@ export class RoadSystem {
           new Vector3(-110, 0, 0),
           new Vector3(0, 0, 0),
           new Vector3(140, 0, 0),
-          new Vector3(this.getRiverCenterX(0), 0, 0),
+          new Vector3(getRiverCenterX(0), 0, 0),
           new Vector3(455, 0, 4),
         ],
       },
@@ -137,7 +134,7 @@ export class RoadSystem {
           new Vector3(-170, 0, 262),
           new Vector3(4, 0, 260),
           new Vector3(165, 0, 260),
-          new Vector3(this.getRiverCenterX(260), 0, 260),
+          new Vector3(getRiverCenterX(260), 0, 260),
           new Vector3(445, 0, 256),
         ],
       },
