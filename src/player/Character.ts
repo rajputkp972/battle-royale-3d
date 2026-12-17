@@ -183,7 +183,7 @@ export class Character {
         mesh.isVisible = this.visible
         this.meshes.push(mesh)
 
-      if (mesh.getTotalVertices() > 0) {
+        if (mesh.getTotalVertices() > 0) {
           mesh.computeWorldMatrix(true)
           const bb = mesh.getBoundingInfo().boundingBox
           minY = Math.min(minY, bb.minimumWorld.y)
@@ -347,4 +347,5 @@ export class Character {
     for (const mat of this.materials) mat.dispose()
     this.rig.root.dispose()
   }
-}
+      }
+      
