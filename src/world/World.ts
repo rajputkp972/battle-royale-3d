@@ -1,4 +1,5 @@
 import {
+  ArcRotateCamera,
   Color3,
   Matrix,
   Mesh,
@@ -70,6 +71,14 @@ export class World {
     const spawnZ = -6
     const spawnY = this.terrain.getHeightAt(spawnX, spawnZ)
     this.character = new Character(scene, new Vector3(spawnX, spawnY, spawnZ))
+    // The soldier model loads a moment later: its meshes cast shadows once they exist.
+    this.character.onModelReady = (meshes) => {
+      for (const m of meshes) {
+        if (m instanceof Mesh && m.getTotalVertices() > 0) {
+          this.registerShadowCaster(m)
+        }
+      }
+    }
     this.characterAnim = new CharacterAnimation(this.character.rig)
     this.movePad = new MovePad()
     this.movement = new Movement(
@@ -90,11 +99,7 @@ export class World {
   build(): void {
     this.enhanceTerrainDetail()
     this.createStructures()
-    for (const m of this.character.getMeshes()) {
-      if (m instanceof Mesh) {
-        this.registerShadowCaster(m)
-      }
-    }
+    this.splitBigPickableMeshes()
     this.startPlayerLoop()
   }
 
@@ -128,7 +133,34 @@ export class World {
       const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() * 0.001)
       this.movement.update(dt)
       this.camera.update(dt)
+
+      // Camera squeezed against a wall: hide the body instead of filling the screen with it
+      const cam = this.scene.activeCamera
+      if (cam instanceof ArcRotateCamera) {
+        if (cam.radius < 0.85) this.character.setVisible(false)
+        else if (cam.radius > 1.0) this.character.setVisible(true)
+      }
     })
+  }
+
+  /**
+   * Big merged meshes (rocks, roads, house parts, tree colliders) are split into index
+   * chunks. Every chunk gets its own bounding box, so the movement and camera rays test
+   * only the few chunks near the player instead of every triangle of the whole island,
+   * and the GPU skips chunks that are off screen. Nothing is added or removed from the
+   * world: same objects, same positions, on every graphics preset.
+   */
+  private splitBigPickableMeshes(): void {
+    for (const m of this.scene.meshes) {
+      if (!(m instanceof Mesh)) continue
+      if (!m.isPickable) continue
+      if (!m.isVisible && m.name !== 'treeTrunkColliders') continue
+      if (m.thinInstanceCount > 0 || m.skeleton) continue
+      if (!m.subMeshes || m.subMeshes.length !== 1) continue
+      const tris = m.getTotalIndices() / 3
+      if (tris < 1500) continue
+      m.subdivide(Math.min(16, Math.ceil(tris / 500)))
+    }
   }
 
   private enhanceTerrainDetail(): void {
@@ -493,7 +525,7 @@ export class World {
 
   dispose(): void {
     if (this.loopObserver) {
-      this.scene.onBeforeRenderObservable.remove(this.loopObserver)
+      this.scene.onBeforeRenderObservable.remove(this.loopO
       this.loopObserver = null
     }
     this.characterAnim.dispose()
