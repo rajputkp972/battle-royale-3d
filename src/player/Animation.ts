@@ -42,6 +42,10 @@ export class CharacterAnimation {
     return this.currentState
   }
 
+    /** Called when the world is torn down. */
+  dispose(): void {
+    this.clipWeights.clear()
+  }
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
     const prevState = this.currentState
     this.currentState = state
