@@ -525,7 +525,7 @@ export class World {
 
   dispose(): void {
     if (this.loopObserver) {
-      this.scene.onBeforeRenderObservable.remove(this.loopO
+      this.scene.onBeforeRenderObservable.remove(this.loopObserver)
       this.loopObserver = null
     }
     this.characterAnim.dispose()
@@ -536,4 +536,5 @@ export class World {
     this.skyWeather.dispose()
     this.water.dispose()
   }
-}
+        }
+    
