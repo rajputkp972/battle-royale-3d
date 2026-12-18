@@ -53,6 +53,8 @@ export class Movement {
   private velocityY = 0
   private isGrounded = true
   private readonly health = new Health()
+  /** Where the player returns to after dying. */
+  private readonly spawnPoint = new Vector3()
   /** Highest y reached during the current airborne phase (fall damage). */
   private fallPeakY: number | null = null
 
@@ -105,6 +107,21 @@ export class Movement {
     this.movePad = movePad
     this.camera = camera
     this.getHeightAt = getHeightAt
+    this.spawnPoint.copyFrom(character.position)
+  }
+
+  /** Back to the starting point with full health after dying. */
+  private respawn(): void {
+    this.character.position.copyFrom(this.spawnPoint)
+    this.velocityY = 0
+    this.isGrounded = false
+    this.fallPeakY = null
+    this.stuckTime = 0
+    this.hasSafe = false
+    this.stance = 'stand'
+    this.movePad.setStanceHighlight(this.stance)
+    this.movePad.setSprint(false)
+    this.health.reset()
   }
 
   getCameraHeightOffset(): number {
@@ -116,6 +133,12 @@ export class Movement {
   update(frameDt: number): void {
     // A long frame (lag spike) must never make the player skip through a wall
     const dt = Math.min(frameDt, 0.05)
+
+    if (this.health.isDead) {
+      this.respawn()
+      return
+    }
+
     const input = this.movePad.pollInput()
 
     // Handle stance toggles (Crouch / Prone) with upward headroom guard
@@ -246,7 +269,7 @@ export class Movement {
         this.isGrounded = true
         if (this.fallPeakY !== null) {
           const fallDistance = this.fallPeakY - supportY
-          if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
+          if (fallDistance > 0.5 && supportY > 0.4) this.health.applyFallDamage(fallDistance)
           this.fallPeakY = null
         }
       }
@@ -259,7 +282,7 @@ export class Movement {
       } else {
         if (this.fallPeakY !== null) {
           const fallDistance = this.fallPeakY - this.character.position.y
-          if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
+          if (fallDistance > 0.5 && supportY > 0.4) this.health.applyFallDamage(fallDistance)
           this.fallPeakY = null
         }
         const blend = Math.min(1, dt * (supportY > this.character.position.y ? 32 : 22))
@@ -549,7 +572,7 @@ export class Movement {
           highH,
         )
       ) {
-        return true
+           return true
       }
       if (
         this.railingSweepBlocked(
@@ -821,4 +844,5 @@ export class Movement {
   dispose(): void {
     this.health.dispose()
   }
-}
+      }
+      
