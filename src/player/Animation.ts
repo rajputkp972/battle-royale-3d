@@ -33,6 +33,10 @@ export class CharacterAnimation {
   private activeClipKey = ''
   private readonly clipWeights = new Map<string, number>()
   private jumpRatio = 1.25
+  /** True once the jump clip was started for the current airborne phase. */
+  private jumpStarted = false
+  /** Seconds left of the slower fade used right after landing. */
+  private landFade = 0
 
   constructor(rig: CharacterRig) {
     this.rig = rig
@@ -42,10 +46,11 @@ export class CharacterAnimation {
     return this.currentState
   }
 
-    /** Called when the world is torn down. */
+  /** Called when the world is torn down. */
   dispose(): void {
     this.clipWeights.clear()
   }
+
   update(dt: number, state: CharacterAnimState, isMoving: boolean): void {
     const prevState = this.currentState
     this.currentState = state
@@ -87,7 +92,8 @@ export class CharacterAnimation {
         speedRatio = 1.32
         break
       case 'jump':
-        clipKey = 'jump'
+        // Clean airborne clip (no ground wind-up, arms tucked); old clip if missing
+        clipKey = glbAnims.has('jumpair') ? 'jumpair' : 'jump'
         loop = false
         speedRatio = this.jumpRatio
         break
@@ -96,6 +102,10 @@ export class CharacterAnimation {
           // Real crouched walking: legs step, feet lift. 1.4 matches 2.6 m/s ground speed.
           clipKey = 'crouchwalk'
           speedRatio = 1.4
+        } else if (!isMoving && glbAnims.has('crouchidle')) {
+          // Still crouch with the arms tucked close to the chest
+          clipKey = 'crouchidle'
+          speedRatio = 1.0
         } else {
           clipKey = 'crouch'
           speedRatio = isMoving ? 1.25 : 0.8
@@ -119,6 +129,9 @@ export class CharacterAnimation {
 
     const firstActivation = this.clipWeights.size === 0
     const enteringJump = state === 'jump' && prevState !== 'jump'
+    if (state !== 'jump') this.jumpStarted = false
+    if (prevState === 'jump' && state !== 'jump') this.landFade = 0.3
+    else if (this.landFade > 0) this.landFade -= dt
     const targetGroup = glbAnims.get(clipKey)
 
     if (targetGroup) {
@@ -137,17 +150,22 @@ export class CharacterAnimation {
       }
 
       targetGroup.speedRatio = speedRatio
-      if (!targetGroup.isPlaying || enteringJump) {
+      // A finished jump clip holds its last pose until landing (no restart loop)
+      const holdJumpEnd = state === 'jump' && this.jumpStarted && !enteringJump
+      if ((!targetGroup.isPlaying && !holdJumpEnd) || enteringJump) {
         if (enteringJump) {
           targetGroup.reset()
         }
         targetGroup.start(loop, speedRatio, startFrame, targetGroup.to, false)
+        if (state === 'jump') this.jumpStarted = true
       }
       this.activeClipKey = clipKey
     }
 
     // Snap immediately on jump takeoff; smooth cross-fade on ground transitions
-    const weightBlend = firstActivation || enteringJump ? 1 : Math.min(1, dt * 15)
+    // Snap at takeoff, soft fade (not a snap) when landing
+    const weightBlend =
+      firstActivation || enteringJump ? 1 : Math.min(1, dt * (this.landFade > 0 ? 8 : 15))
     for (const [key, group] of glbAnims.entries()) {
       const targetWeight = key === this.activeClipKey ? 1 : 0
       const prevWeight = this.clipWeights.get(key) ?? (firstActivation && targetWeight === 1 ? 1 : 0)
@@ -320,5 +338,4 @@ export class CharacterAnimation {
     this.rig.leftArmPivot.rotation.x = Scalar.Lerp(this.rig.leftArmPivot.rotation.x, leftArmX, blend)
     this.rig.rightArmPivot.rotation.x = Scalar.Lerp(this.rig.rightArmPivot.rotation.x, rightArmX, blend)
   }
-            }
-          
+}
