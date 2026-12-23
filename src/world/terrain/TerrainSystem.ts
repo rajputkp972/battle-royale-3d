@@ -108,6 +108,7 @@ export class TerrainSystem {
     material.specularColor = new Color3(0.04, 0.04, 0.04)
     material.backFaceCulling = true
     mesh.material = material
+    mesh.freezeWorldMatrix()
 
     return mesh
   }

@@ -12,6 +12,32 @@ import {
 } from '@babylonjs/core'
 import '@babylonjs/loaders/glTF'
 
+export interface GlbBones {
+  hips?: TransformNode
+  spine?: TransformNode
+  spine1?: TransformNode
+  spine2?: TransformNode
+  neck?: TransformNode
+  neck1?: TransformNode
+  head?: TransformNode
+  leftShoulder?: TransformNode
+  leftArm?: TransformNode
+  leftForeArm?: TransformNode
+  leftHand?: TransformNode
+  rightShoulder?: TransformNode
+  rightArm?: TransformNode
+  rightForeArm?: TransformNode
+  rightHand?: TransformNode
+  leftUpLeg?: TransformNode
+  leftLeg?: TransformNode
+  leftFoot?: TransformNode
+  leftToeBase?: TransformNode
+  rightUpLeg?: TransformNode
+  rightLeg?: TransformNode
+  rightFoot?: TransformNode
+  rightToeBase?: TransformNode
+}
+
 export interface CharacterRig {
   root: TransformNode
   pelvis: TransformNode
@@ -23,6 +49,7 @@ export interface CharacterRig {
   rightLegPivot: TransformNode
   visualRoot?: TransformNode
   glbAnimations?: Map<string, AnimationGroup>
+  glbBones?: GlbBones
 }
 
 /**
@@ -32,16 +59,15 @@ export interface CharacterRig {
  */
 export class Character {
   readonly rig: CharacterRig
-  /** Called once the GLB model is in the scene (used to register shadow casters). */
-  onModelReady: ((meshes: AbstractMesh[]) => void) | null = null
+
   private readonly meshes: AbstractMesh[] = []
   private readonly fallbackMeshes: AbstractMesh[] = []
   private readonly materials: StandardMaterial[] = []
   private readonly glbGroups: AnimationGroup[] = []
   private disposed = false
-  private visible = true
 
   constructor(scene: Scene, startPosition: Vector3 = Vector3.Zero()) {
+  
     const root = new TransformNode('playerRoot', scene)
     root.position.copyFrom(startPosition)
 
@@ -180,7 +206,6 @@ export class Character {
       for (const mesh of container.meshes) {
         mesh.isPickable = false
         mesh.checkCollisions = false
-        mesh.isVisible = this.visible
         this.meshes.push(mesh)
 
         if (mesh.getTotalVertices() > 0) {
@@ -219,13 +244,45 @@ export class Character {
         this.rig.glbAnimations = animMap
       }
 
+      const boneMap = new Map<string, TransformNode>()
+      for (const tn of container.transformNodes) {
+        const idx = tn.name.lastIndexOf(':')
+        const shortName = (idx >= 0 ? tn.name.slice(idx + 1) : tn.name).toLowerCase()
+        boneMap.set(shortName, tn)
+      }
+      if (boneMap.size > 0) {
+        this.rig.glbBones = {
+          hips: boneMap.get('hips'),
+          spine: boneMap.get('spine'),
+          spine1: boneMap.get('spine1'),
+          spine2: boneMap.get('spine2'),
+          neck: boneMap.get('neck'),
+          neck1: boneMap.get('neck1'),
+          head: boneMap.get('head'),
+          leftShoulder: boneMap.get('leftshoulder'),
+          leftArm: boneMap.get('leftarm'),
+          leftForeArm: boneMap.get('leftforearm'),
+          leftHand: boneMap.get('lefthand'),
+          rightShoulder: boneMap.get('rightshoulder'),
+          rightArm: boneMap.get('rightarm'),
+          rightForeArm: boneMap.get('rightforearm'),
+          rightHand: boneMap.get('righthand'),
+          leftUpLeg: boneMap.get('leftupleg'),
+          leftLeg: boneMap.get('leftleg'),
+          leftFoot: boneMap.get('leftfoot'),
+          leftToeBase: boneMap.get('lefttoebase'),
+          rightUpLeg: boneMap.get('rightupleg'),
+          rightLeg: boneMap.get('rightleg'),
+          rightFoot: boneMap.get('rightfoot'),
+          rightToeBase: boneMap.get('righttoebase'),
+        }
+      }
+
       for (const m of this.fallbackMeshes) {
         m.setEnabled(false)
         m.dispose()
       }
       this.fallbackMeshes.length = 0
-
-      this.onModelReady?.(container.meshes)
     } catch (err) {
       console.warn('[Character] Failed to load /assets/player/player.glb, keeping fallback rig:', err)
     }
@@ -327,15 +384,6 @@ export class Character {
 
   getMeshes(): AbstractMesh[] {
     return this.meshes
-  }
-
-  /** Hides the body when the camera is so close that it would fill the screen. */
-  setVisible(visible: boolean): void {
-    if (visible === this.visible) return
-    this.visible = visible
-    for (const m of this.meshes) {
-      if (!m.isDisposed()) m.isVisible = visible
-    }
   }
 
   dispose(): void {

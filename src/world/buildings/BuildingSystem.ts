@@ -95,12 +95,14 @@ export class BuildingSystem {
     floorMat.diffuseColor = new Color3(0.5, 0.48, 0.45)
     floorMat.emissiveColor = new Color3(0.05, 0.05, 0.05)
     floorMat.specularColor = new Color3(0.04, 0.04, 0.04)
+    floorMat.freeze()
 
     const stairMat = new StandardMaterial('buildingStairConcreteMat', scene)
     stairMat.diffuseTexture = stuccoTex
     stairMat.diffuseColor = new Color3(0.41, 0.39, 0.36)
     stairMat.emissiveColor = new Color3(0.05, 0.05, 0.05)
     stairMat.specularColor = new Color3(0.04, 0.04, 0.04)
+    stairMat.freeze()
 
     const roofTex = new Texture('/assets/textures/roof.jpg', scene)
     roofTex.wrapU = Texture.WRAP_ADDRESSMODE
@@ -110,6 +112,7 @@ export class BuildingSystem {
     roofMat.diffuseTexture = roofTex
     roofMat.diffuseColor = new Color3(0.9, 0.87, 0.84)
     roofMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    roofMat.freeze()
 
     const woodTex = new Texture('/assets/textures/wood.jpg', scene)
     woodTex.wrapU = Texture.WRAP_ADDRESSMODE
@@ -120,18 +123,21 @@ export class BuildingSystem {
     woodMat.diffuseColor = new Color3(0.95, 0.88, 0.78)
     woodMat.emissiveColor = new Color3(0.11, 0.09, 0.065)
     woodMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    woodMat.freeze()
 
     const trimMat = new StandardMaterial('buildingArchitecturalTrimMat', scene)
     trimMat.diffuseTexture = woodTex
     trimMat.diffuseColor = new Color3(0.32, 0.27, 0.22)
     trimMat.emissiveColor = new Color3(0.04, 0.035, 0.03)
     trimMat.specularColor = new Color3(0.05, 0.05, 0.05)
+    trimMat.freeze()
 
     const railMat = new StandardMaterial('buildingSteelRailMat', scene)
     railMat.diffuseColor = new Color3(0.24, 0.27, 0.3)
     railMat.emissiveColor = new Color3(0.04, 0.045, 0.05)
     railMat.specularColor = new Color3(0.25, 0.27, 0.3)
     railMat.specularPower = 48
+    railMat.freeze()
 
     const containerTex = new Texture('/assets/textures/container.jpg', scene)
     containerTex.wrapU = Texture.WRAP_ADDRESSMODE
@@ -141,6 +147,7 @@ export class BuildingSystem {
     containerMat.diffuseTexture = containerTex
     containerMat.diffuseColor = new Color3(0.92, 0.94, 0.96)
     containerMat.specularColor = new Color3(0.12, 0.12, 0.12)
+    containerMat.freeze()
 
     const runwayTex = new Texture('/assets/textures/asphalt.jpg', scene)
     runwayTex.wrapU = Texture.WRAP_ADDRESSMODE
@@ -153,6 +160,7 @@ export class BuildingSystem {
     runwayMat.specularColor = new Color3(0.05, 0.05, 0.05)
     runwayMat.backFaceCulling = false
     runwayMat.zOffset = -2
+    runwayMat.freeze()
 
     const boundaryParts: Mesh[] = []
     const floorParts: Mesh[] = []
@@ -217,32 +225,41 @@ export class BuildingSystem {
       Mesh.MergeMeshes(boundaryParts, true, true) ?? (boundaryParts[0] as Mesh)
     this.boundaryWallsMesh.material = this.weatheredWallMaterial(scene)
     this.boundaryWallsMesh.isPickable = true
+    this.boundaryWallsMesh.freezeWorldMatrix()
 
     this.floorsMesh = Mesh.MergeMeshes(floorParts, true, true) ?? (floorParts[0] as Mesh)
     this.floorsMesh.material = floorMat
+    this.floorsMesh.freezeWorldMatrix()
 
     this.roofsMesh = Mesh.MergeMeshes(roofParts, true, true) ?? (roofParts[0] as Mesh)
     this.roofsMesh.material = roofMat
+    this.roofsMesh.freezeWorldMatrix()
 
     this.woodMesh = Mesh.MergeMeshes(woodParts, true, true) ?? (woodParts[0] as Mesh)
     this.woodMesh.material = woodMat
+    this.woodMesh.freezeWorldMatrix()
 
     this.trimMesh = Mesh.MergeMeshes(trimParts, true, true) ?? (trimParts[0] as Mesh)
     this.trimMesh.material = trimMat
+    this.trimMesh.freezeWorldMatrix()
 
     this.stairMesh = Mesh.MergeMeshes(stairParts, true, true) ?? (stairParts[0] as Mesh)
     this.stairMesh.material = stairMat
+    this.stairMesh.freezeWorldMatrix()
 
     this.railMesh = Mesh.MergeMeshes(railParts, true, true) ?? (railParts[0] as Mesh)
     this.railMesh.material = railMat
+    this.railMesh.freezeWorldMatrix()
 
     this.containersMesh =
       Mesh.MergeMeshes(containerParts, true, true) ?? (containerParts[0] as Mesh)
     this.containersMesh.material = containerMat
+    this.containersMesh.freezeWorldMatrix()
 
     this.runwayMesh = Mesh.MergeMeshes(runwayParts, true, true) ?? (runwayParts[0] as Mesh)
     this.runwayMesh.material = runwayMat
     this.runwayMesh.isPickable = false
+    this.runwayMesh.freezeWorldMatrix()
 
     void this.loadGlbBuildings(scene, railMat, floorMat)
   }
@@ -328,6 +345,13 @@ export class BuildingSystem {
           } else if (p.file === 'colourfull_house.glb') {
             this.separateColourfullHouseSeams(wrapper)
           }
+        }
+
+        wrapper.computeWorldMatrix(true)
+        for (const m of wrapper.getChildMeshes(false)) {
+          if (!m.isEnabled()) continue
+          m.computeWorldMatrix(true)
+          m.freezeWorldMatrix()
         }
       }),
     )
@@ -560,6 +584,7 @@ export class BuildingSystem {
     mat.diffuseColor = color
     mat.emissiveColor = new Color3(color.r * 0.1, color.g * 0.1, color.b * 0.1)
     mat.specularColor = new Color3(0.04, 0.04, 0.04)
+    mat.freeze()
     return mat
   }
 
@@ -569,6 +594,7 @@ export class BuildingSystem {
     mat.diffuseColor = BOUNDARY_WALL_PAINT
     mat.emissiveColor = new Color3(0.05, 0.045, 0.04)
     mat.specularColor = new Color3(0.04, 0.04, 0.04)
+    mat.freeze()
     return mat
   }
 
@@ -1114,6 +1140,7 @@ export class BuildingSystem {
       mergedWalls.name = `houseWalls_${x}_${z}`
       mergedWalls.material = this.plasterMaterial(scene, paint, `housePaint_${x}_${z}`)
       mergedWalls.isPickable = true
+      mergedWalls.freezeWorldMatrix()
     }
   }
 

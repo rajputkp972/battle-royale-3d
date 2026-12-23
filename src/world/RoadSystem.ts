@@ -39,6 +39,7 @@ export class RoadSystem {
     roadMat.specularColor = new Color3(0.06, 0.06, 0.06)
     roadMat.backFaceCulling = false
     roadMat.zOffset = -4
+    roadMat.freeze()
 
     const bridgeWallTex = new Texture('/assets/textures/wall.jpg', scene)
     bridgeWallTex.uScale = 3
@@ -49,18 +50,21 @@ export class RoadSystem {
     concreteMat.diffuseColor = new Color3(0.76, 0.75, 0.72)
     concreteMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
     concreteMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    concreteMat.freeze()
 
     const steelMat = new StandardMaterial('bridgeSteelMat', scene)
     steelMat.diffuseColor = new Color3(0.28, 0.31, 0.34)
     steelMat.emissiveColor = new Color3(0.05, 0.055, 0.06)
     steelMat.specularColor = new Color3(0.3, 0.32, 0.34)
     steelMat.specularPower = 64
+    steelMat.freeze()
 
     this.bridges = [this.computeBridgeSpec(0), this.computeBridgeSpec(260)]
 
     const roadMesh = this.buildRoadNetwork(scene)
     roadMesh.material = roadMat
     roadMesh.isPickable = true
+    roadMesh.freezeWorldMatrix()
 
     const builtBridges = this.buildTwinBridges(scene, concreteMat, steelMat)
     this.bridgeRailMesh = builtBridges.rails
@@ -408,11 +412,13 @@ export class RoadSystem {
     mergedDeck.material = concreteMat
     mergedDeck.isPickable = true
     mergedDeck.checkCollisions = true
+    mergedDeck.freezeWorldMatrix()
 
     const mergedRails = Mesh.MergeMeshes(railParts, true, true) ?? (railParts[0] as Mesh)
     mergedRails.material = steelMat
     mergedRails.isPickable = true
     mergedRails.checkCollisions = true
+    mergedRails.freezeWorldMatrix()
 
     return { deck: mergedDeck, rails: mergedRails }
   }

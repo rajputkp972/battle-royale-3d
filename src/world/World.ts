@@ -1,5 +1,4 @@
 import {
-  ArcRotateCamera,
   Color3,
   Matrix,
   Mesh,
@@ -71,14 +70,6 @@ export class World {
     const spawnZ = -6
     const spawnY = this.terrain.getHeightAt(spawnX, spawnZ)
     this.character = new Character(scene, new Vector3(spawnX, spawnY, spawnZ))
-    // The soldier model loads a moment later: its meshes cast shadows once they exist.
-    this.character.onModelReady = (meshes) => {
-      for (const m of meshes) {
-        if (m instanceof Mesh && m.getTotalVertices() > 0) {
-          this.registerShadowCaster(m)
-        }
-      }
-    }
     this.characterAnim = new CharacterAnimation(this.character.rig)
     this.movePad = new MovePad()
     this.movement = new Movement(
@@ -93,13 +84,18 @@ export class World {
     this.camera.setFollowTarget(
       () => this.character.position,
       () => this.movement.getCameraHeightOffset(),
+      () => this.movement.getStance(),
     )
   }
 
   build(): void {
     this.enhanceTerrainDetail()
     this.createStructures()
-    this.splitBigPickableMeshes()
+    for (const m of this.character.getMeshes()) {
+      if (m instanceof Mesh) {
+        this.registerShadowCaster(m)
+      }
+    }
     this.startPlayerLoop()
   }
 
@@ -130,37 +126,10 @@ export class World {
 
   private startPlayerLoop(): void {
     this.loopObserver = this.scene.onBeforeRenderObservable.add(() => {
-      const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() * 0.001)
-      this.movement.update(dt)
-      this.camera.update(dt)
-
-      // Camera squeezed against a wall: hide the body instead of filling the screen with it
-      const cam = this.scene.activeCamera
-      if (cam instanceof ArcRotateCamera) {
-        if (cam.radius < 0.85) this.character.setVisible(false)
-        else if (cam.radius > 1.0) this.character.setVisible(true)
-      }
+      const rawDt = Math.max(0.001, this.scene.getEngine().getDeltaTime() * 0.001)
+      this.movement.update(rawDt)
+      this.camera.update(Math.min(0.05, rawDt))
     })
-  }
-
-  /**
-   * Big merged meshes (rocks, roads, house parts, tree colliders) are split into index
-   * chunks. Every chunk gets its own bounding box, so the movement and camera rays test
-   * only the few chunks near the player instead of every triangle of the whole island,
-   * and the GPU skips chunks that are off screen. Nothing is added or removed from the
-   * world: same objects, same positions, on every graphics preset.
-   */
-  private splitBigPickableMeshes(): void {
-    for (const m of this.scene.meshes) {
-      if (!(m instanceof Mesh)) continue
-      if (!m.isPickable) continue
-      if (!m.isVisible && m.name !== 'treeTrunkColliders') continue
-      if (m.thinInstanceCount > 0 || m.skeleton) continue
-      if (!m.subMeshes || m.subMeshes.length !== 1) continue
-      const tris = m.getTotalIndices() / 3
-      if (tris < 1500) continue
-      m.subdivide(Math.min(16, Math.ceil(tris / 500)))
-    }
   }
 
   private enhanceTerrainDetail(): void {
@@ -180,6 +149,7 @@ export class World {
         mesh.material.diffuseTexture = soilTex
         mesh.material.diffuseColor = new Color3(1.18, 1.08, 0.94)
         mesh.material.emissiveColor = new Color3(0.08, 0.065, 0.045)
+        mesh.material.freeze()
       }
     }
   }
@@ -209,9 +179,11 @@ export class World {
     const floor = this.worldUvBox('bunkerFloor', w, 0.3, d, mat)
     floor.position.set(origin.x, groundY + 0.05, origin.z)
     floor.receiveShadows = true
+    floor.freezeWorldMatrix()
 
     const roof = this.worldUvBox('bunkerRoof', w + 0.16, 0.3, d + 0.16, mat)
     roof.position.set(origin.x, groundY + h + 0.15, origin.z)
+    roof.freezeWorldMatrix()
     this.registerShadowCaster(roof)
 
     // Keep walls strictly between floor top (0.20) and roof bottom (h) and inset side walls
@@ -231,6 +203,7 @@ export class World {
     for (const s of wallSpecs) {
       const wall = this.worldUvBox('bunkerWall', s.width, wallH, s.depth, mat)
       wall.position.set(origin.x + s.x, wallCenterY, origin.z + s.z)
+      wall.freezeWorldMatrix()
       this.registerShadowCaster(wall)
     }
 
@@ -238,15 +211,19 @@ export class World {
     const lintelH = 0.88
     const lintel = this.worldUvBox('bunkerLintel', doorHalf * 2 - 0.02, lintelH, wallT, mat)
     lintel.position.set(origin.x, groundY + h - 0.01 - lintelH * 0.5, origin.z + frontZ)
+    lintel.freezeWorldMatrix()
     this.registerShadowCaster(lintel)
 
     const doorH = h - lintelH - 0.24
     const leftJamb = this.box('bunkerDoorFrameL', 0.1, doorH, wallT + 0.05, trimMat)
     leftJamb.position.set(origin.x - doorHalf + 0.05, groundY + 0.21 + doorH * 0.5, origin.z + frontZ)
+    leftJamb.freezeWorldMatrix()
     const rightJamb = this.box('bunkerDoorFrameR', 0.1, doorH, wallT + 0.05, trimMat)
     rightJamb.position.set(origin.x + doorHalf - 0.05, groundY + 0.21 + doorH * 0.5, origin.z + frontZ)
+    rightJamb.freezeWorldMatrix()
     const topFrame = this.box('bunkerDoorFrameTop', doorHalf * 2 + 0.16, 0.1, wallT + 0.05, trimMat)
     topFrame.position.set(origin.x, groundY + 0.21 + doorH + 0.04, origin.z + frontZ)
+    topFrame.freezeWorldMatrix()
   }
 
   private createWatchtower(origin: Vector3): void {
@@ -271,6 +248,7 @@ export class World {
     for (const o of offsets) {
       const pillar = this.worldUvBox('towerPillar', pillarSize, platformHeight + 0.4, pillarSize, mat)
       pillar.position.set(origin.x + o.x, groundY + (platformHeight - 0.4) * 0.5, origin.z + o.z)
+      pillar.freezeWorldMatrix()
       this.registerShadowCaster(pillar)
     }
 
@@ -282,6 +260,7 @@ export class World {
       mat,
     )
     platform.position.set(origin.x, groundY + platformHeight, origin.z)
+    platform.freezeWorldMatrix()
     this.registerShadowCaster(platform)
 
     // Leave a 1.8m stair entry opening on the -Z courtyard side (x = -0.9..+0.9) so stairs
@@ -303,6 +282,7 @@ export class World {
         groundY + platformHeight + 0.21 + railH / 2,
         origin.z + r.z,
       )
+      rail.freezeWorldMatrix()
       this.registerShadowCaster(rail)
       railParts.push(rail)
     }
@@ -310,6 +290,7 @@ export class World {
     // Climbable wooden stairs + top landing + iron handrails leading up to the -Z opening
     const topLanding = this.worldUvBox('towerStairLanding', 2.0, 0.34, 1.3, mat)
     topLanding.position.set(origin.x, groundY + platformHeight + 0.03, origin.z - footprint * 0.5 - 0.98)
+    topLanding.freezeWorldMatrix()
     this.registerShadowCaster(topLanding)
 
     const stepCount = 22
@@ -321,6 +302,7 @@ export class World {
       const stepZ = zStart + (zEnd - zStart) * t
       const step = this.worldUvBox(`towerStep_${i}`, 1.72, 0.22, 0.38, mat)
       step.position.set(origin.x, stepY - 0.11, stepZ)
+      step.freezeWorldMatrix()
       this.registerShadowCaster(step)
     }
 
@@ -340,9 +322,11 @@ export class World {
         ),
       )
       handrail.material = railMat
+      handrail.freezeWorldMatrix()
       // End landing side guards so player can't walk off the sides of the top landing
       const topGuard = this.box('towerTopGuard', 0.08, 1.0, 1.3, railMat)
       topGuard.position.set(origin.x + side, groundY + platformHeight + 0.72, origin.z - footprint * 0.5 - 0.98)
+      topGuard.freezeWorldMatrix()
     }
     void railParts
   }
@@ -367,6 +351,7 @@ export class World {
       const barrier = this.worldUvBox('barrier', 4, 1.2, 0.8, mat)
       barrier.position.set(p.x, groundY + 0.6, p.z)
       barrier.rotation.y = p.rot
+      barrier.freezeWorldMatrix()
       this.registerShadowCaster(barrier)
     }
   }
@@ -401,6 +386,7 @@ export class World {
       core.material = crateMat
       core.position.set(p.x, cy, p.z)
       core.rotation.y = rot
+      core.freezeWorldMatrix()
       this.registerShadowCaster(core)
 
       // Outer wooden/steel reinforcement ribs (separated cleanly from core so zero Z-fighting)
@@ -430,6 +416,7 @@ export class World {
         mergedTrim.position.set(p.x, cy, p.z)
         mergedTrim.rotation.y = rot
         mergedTrim.isPickable = false
+        mergedTrim.freezeWorldMatrix()
       }
       void parts
     }
@@ -498,6 +485,7 @@ export class World {
     mat.diffuseColor = color
     mat.emissiveColor = color.scale(0.14)
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
+    mat.freeze()
     return mat
   }
 
@@ -520,6 +508,7 @@ export class World {
     mat.diffuseColor = tint
     mat.emissiveColor = new Color3(0.09, 0.08, 0.075)
     mat.specularColor = new Color3(0.06, 0.06, 0.06)
+    mat.freeze()
     return mat
   }
 
@@ -536,5 +525,4 @@ export class World {
     this.skyWeather.dispose()
     this.water.dispose()
   }
-        }
-    
+}

@@ -13,7 +13,6 @@ const SHADOW_MAP_SIZE_HIGH = 1024
 const SHADOW_MAP_SIZE_MEDIUM = 512
 /** Small kernel = cheaper blur pass; ESM blur is soft anyway. */
 const BLUR_KERNEL_HIGH = 8
-const BLUR_KERNEL_MEDIUM = 4
 
 /**
  * Outdoor military daylight rig: a soft hemispheric fill plus an
@@ -75,12 +74,15 @@ export class Lighting {
   private applyQualityMapSize(quality: GraphicsQuality): void {
     if (quality === this.currentQuality) return
     this.currentQuality = quality
-    const size =
-      quality === 'high' ? SHADOW_MAP_SIZE_HIGH : SHADOW_MAP_SIZE_MEDIUM
-    const kernel = quality === 'high' ? BLUR_KERNEL_HIGH : BLUR_KERNEL_MEDIUM
+    const isHigh = quality === 'high'
+    const size = isHigh ? SHADOW_MAP_SIZE_HIGH : SHADOW_MAP_SIZE_MEDIUM
     const map = this.shadowGenerator.getShadowMap()
     if (map) map.resize(size)
-    this.shadowGenerator.blurKernel = kernel
+    // Skip expensive 2-pass blur & ESM math on MEDIUM (default preview preset)
+    this.shadowGenerator.useExponentialShadowMap = isHigh
+    this.shadowGenerator.useBlurExponentialShadowMap = isHigh
+    this.shadowGenerator.blurKernel = isHigh ? BLUR_KERNEL_HIGH : 0
+    this.shadowGenerator.bias = isHigh ? 0.0005 : 0.0025
   }
 
   private applyShadowsEnabled(enabled: boolean): void {

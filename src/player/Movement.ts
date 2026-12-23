@@ -51,10 +51,14 @@ export class Movement {
 
   private stance: PlayerStance = 'stand'
   private velocityY = 0
+  private currentSpeed = 0
+  private lastDirX = 0
+  private lastDirZ = 1
+  private airborneTime = 0
+  private landTimer = 0
+  private groundPitch = 0
   private isGrounded = true
   private readonly health = new Health()
-  /** Where the player returns to after dying. */
-  private readonly spawnPoint = new Vector3()
   /** Highest y reached during the current airborne phase (fall damage). */
   private fallPeakY: number | null = null
 
@@ -86,12 +90,28 @@ export class Movement {
   private safeTimer = 0
   private stuckTime = 0
 
+  // Cached per-mesh collision classification flags (invalidated automatically if name/material changes)
+  private readonly meshFlags = new WeakMap<
+    AbstractMesh,
+    {
+      name: string
+      mat: unknown
+      isNonSolidVeg: boolean
+      isRock: boolean
+      isWaterSky: boolean
+      isTerrain: boolean
+      isTreeCol: boolean
+    }
+  >()
+
   private readonly groundPredicate = (mesh: AbstractMesh): boolean =>
     this.isSolidMesh(mesh, true, false)
   private readonly wallPredicate = (mesh: AbstractMesh): boolean =>
     this.isSolidMesh(mesh, false, true)
   private readonly ceilingPredicate = (mesh: AbstractMesh): boolean =>
     this.isSolidMesh(mesh, false, false)
+  private readonly rockPredicate = (mesh: AbstractMesh): boolean =>
+    mesh.isPickable && this.getMeshFlags(mesh).isRock
 
   constructor(
     scene: Scene,
@@ -107,38 +127,22 @@ export class Movement {
     this.movePad = movePad
     this.camera = camera
     this.getHeightAt = getHeightAt
-    this.spawnPoint.copyFrom(character.position)
   }
 
-  /** Back to the starting point with full health after dying. */
-  private respawn(): void {
-    this.character.position.copyFrom(this.spawnPoint)
-    this.velocityY = 0
-    this.isGrounded = false
-    this.fallPeakY = null
-    this.stuckTime = 0
-    this.hasSafe = false
-    this.stance = 'stand'
-    this.movePad.setStanceHighlight(this.stance)
-    this.movePad.setSprint(false)
-    this.health.reset()
+  getStance(): PlayerStance {
+    return this.stance
   }
 
   getCameraHeightOffset(): number {
-    if (this.stance === 'prone') return 0.58
-    if (this.stance === 'crouch') return 1.12
-    return 1.58
+    if (this.stance === 'prone') return 0.56
+    if (this.stance === 'crouch') return 1.08
+    return 1.56
   }
 
   update(frameDt: number): void {
-    // A long frame (lag spike) must never make the player skip through a wall
-    const dt = Math.min(frameDt, 0.05)
-
-    if (this.health.isDead) {
-      this.respawn()
-      return
-    }
-
+    // Keep real frame delta for animation sync; clamp simulation dt so lag spikes never tunnel through walls
+    const realDt = Math.max(0.001, Math.min(frameDt, 0.5))
+    const dt = Math.min(realDt, 0.05)
     const input = this.movePad.pollInput()
 
     // Handle stance toggles (Crouch / Prone) with upward headroom guard
@@ -179,6 +183,7 @@ export class Movement {
 
     // Jump: prone stands up first; standing or crouched jumps immediately with zero delay
     if (input.jumpPressed && this.isGrounded) {
+      this.landTimer = 0
       if (this.stance === 'prone') {
         if (this.canAdoptStance('stand')) {
           this.stance = 'stand'
@@ -191,6 +196,7 @@ export class Movement {
         }
         this.velocityY = this.jumpSpeed
         this.isGrounded = false
+        this.airborneTime = 0
       }
     }
 
@@ -199,43 +205,67 @@ export class Movement {
     const moveX = basis.forwardX * input.z + basis.rightX * input.x
     const moveZ = basis.forwardZ * input.z + basis.rightZ * input.x
     const moveLen = Math.hypot(moveX, moveZ)
-    const isMoving = moveLen > 0.05
+    const hasInput = moveLen > 0.05
+    const analogMag = hasInput ? Math.min(1, Math.max(0.15, input.magnitude)) : 0
 
-    // Determine movement speed & animation state (joystick = walk/turn; RUN = sprint)
-    let speed = 0
-    let animState: CharacterAnimState = 'idle'
+    // Analog target speed & animation state (walk -> run -> sprint)
+    let targetSpeed = 0
+    let targetState: CharacterAnimState = this.stance === 'stand' ? 'idle' : this.stance
 
-    if (isMoving) {
+    if (hasInput) {
       if (this.stance === 'prone') {
-        speed = 1.4
-        animState = 'prone'
+        targetSpeed = 0.85 + analogMag * 0.65 // 0.95..1.5 m/s crawl
+        targetState = 'prone'
       } else if (this.stance === 'crouch') {
-        speed = 2.6
-        animState = 'crouch'
+        targetSpeed = 1.3 + analogMag * 1.5 // 1.5..2.8 m/s crouch walk
+        targetState = 'crouch'
       } else if (input.sprint) {
-        speed = 8.4
-        animState = 'sprint'
+        targetSpeed = 8.0
+        targetState = 'sprint'
+      } else if (analogMag >= 0.62) {
+        targetSpeed = 3.2 + ((analogMag - 0.62) / 0.38) * 2.2 // 3.2..5.4 m/s run
+        targetState = 'run'
       } else {
-        speed = 2.8
-        animState = 'walk'
+        targetSpeed = 1.4 + (analogMag / 0.62) * 1.8 // 1.4..3.2 m/s walk
+        targetState = 'walk'
       }
 
-      const dirX = moveX / moveLen
-      const dirZ = moveZ / moveLen
+      this.lastDirX = moveX / moveLen
+      this.lastDirZ = moveZ / moveLen
 
-      const targetYaw = Math.atan2(dirX, dirZ)
+      const targetYaw = Math.atan2(this.lastDirX, this.lastDirZ)
+      const turnRate = this.stance === 'prone' ? 5.5 : this.stance === 'crouch' ? 9.5 : 12.5
       this.character.rotationY = this.lerpAngle(
         this.character.rotationY,
         targetYaw,
-        Math.min(1, dt * 12),
+        1 - Math.exp(-turnRate * dt),
       )
+    }
 
-      const stepDist = speed * dt
-      const moved = this.tryMove(dirX, dirZ, stepDist)
+    // Smooth acceleration & deceleration for natural PUBG/Free Fire inertia
+    const accelRate = targetSpeed > this.currentSpeed ? (this.stance === 'prone' ? 8 : 14) : 18
+    const speedBlend = 1 - Math.exp(-accelRate * dt)
+    this.currentSpeed += (targetSpeed - this.currentSpeed) * speedBlend
+    if (!hasInput && this.currentSpeed < 0.06) {
+      this.currentSpeed = 0
+    }
+
+    const isMoving = this.currentSpeed > 0.12
+    let animState: CharacterAnimState = isMoving
+      ? targetState
+      : this.stance === 'stand'
+        ? 'idle'
+        : this.stance
+
+    if (isMoving) {
+      const stepDist = this.currentSpeed * dt
+      const moved = this.tryMove(this.lastDirX, this.lastDirZ, stepDist)
       this.updateStuckState(dt, moved)
+      if (!moved && !hasInput) {
+        this.currentSpeed = 0
+      }
     } else {
       this.stuckTime = 0
-      animState = this.stance === 'stand' ? 'idle' : this.stance
     }
 
     // Vertical gravity & surface/terrain grounding
@@ -246,6 +276,7 @@ export class Movement {
     )
 
     if (!this.isGrounded) {
+      this.airborneTime += dt
       animState = 'jump'
       this.velocityY += this.gravity * dt
       // Track the highest point of the jump/fall for fall damage on landing
@@ -267,9 +298,13 @@ export class Movement {
         this.character.position.y = supportY
         this.velocityY = 0
         this.isGrounded = true
+        if (this.airborneTime > 0.16 && this.stance === 'stand') {
+          this.landTimer = hasInput ? 0.2 : 0.42
+        }
+        this.airborneTime = 0
         if (this.fallPeakY !== null) {
           const fallDistance = this.fallPeakY - supportY
-          if (fallDistance > 0.5 && supportY > 0.4) this.health.applyFallDamage(fallDistance)
+          if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
           this.fallPeakY = null
         }
       }
@@ -277,12 +312,13 @@ export class Movement {
       const dropDist = this.character.position.y - supportY
       if (dropDist > this.maxSnapDown) {
         this.isGrounded = false
+        this.airborneTime = 0
         this.velocityY = 0
         this.fallPeakY = this.character.position.y
       } else {
         if (this.fallPeakY !== null) {
           const fallDistance = this.fallPeakY - this.character.position.y
-          if (fallDistance > 0.5 && supportY > 0.4) this.health.applyFallDamage(fallDistance)
+          if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
           this.fallPeakY = null
         }
         const blend = Math.min(1, dt * (supportY > this.character.position.y ? 32 : 22))
@@ -290,7 +326,35 @@ export class Movement {
       }
     }
 
-    this.animation.update(dt, animState, isMoving)
+    // Play brief landing recovery right after touchdown
+    if (this.isGrounded && this.landTimer > 0) {
+      this.landTimer = Math.max(0, this.landTimer - dt)
+      if (this.stance === 'stand') {
+        animState = 'land'
+      }
+    }
+
+    // Sample terrain slope pitch when prone so belly/chest/feet conform to hills cleanly
+    let targetGroundPitch = 0
+    if (this.stance === 'prone' && this.isGrounded) {
+      const yaw = this.character.rotationY
+      const fx = Math.sin(yaw)
+      const fz = Math.cos(yaw)
+      const sampleDist = 0.65
+      const p = this.character.position
+      const frontY = this.getHeightAt(p.x + fx * sampleDist, p.z + fz * sampleDist)
+      const backY = this.getHeightAt(p.x - fx * sampleDist, p.z - fz * sampleDist)
+      // Positive rotation.x tilts head downward (+Z -> -Y), so uphill (+frontY) needs negative pitch
+      targetGroundPitch = Math.atan2(backY - frontY, sampleDist * 2)
+      targetGroundPitch = Math.max(-0.42, Math.min(0.42, targetGroundPitch))
+    }
+    this.groundPitch += (targetGroundPitch - this.groundPitch) * (1 - Math.exp(-10 * dt))
+
+    this.animation.update(dt, animState, isMoving, {
+      speed: this.currentSpeed,
+      groundPitch: this.groundPitch,
+      realDt,
+    })
   }
 
   /** Moves forward if free; otherwise slides along the wall. Sub-steps large frames to prevent tunneling. */
@@ -357,7 +421,7 @@ export class Movement {
 
       const y = hit.pickedPoint.y
       if (y <= terrainY) break
-      const isRock = hit.pickedMesh?.name.toLowerCase().includes('rock') ?? false
+      const isRock = hit.pickedMesh ? this.getMeshFlags(hit.pickedMesh).isRock : false
       const normal = hit.getNormal(true)
       if (!isRock && normal && normal.y <= 0.45) break
       if (!isRock && y > currentY + 0.05 && !this.hasHeadroom(x, y, z, headNeeded)) {
@@ -402,15 +466,42 @@ export class Movement {
     const p = this.character.position
     this.supportRay.origin.set(p.x, p.y + 8, p.z)
     this.supportRay.length = 7.2
-    const hit = this.scene.pickWithRay(
-      this.supportRay,
-      (m) => m.isPickable && m.name.toLowerCase().includes('rock'),
-    )
+    const hit = this.scene.pickWithRay(this.supportRay, this.rockPredicate)
     return hit && hit.hit && hit.pickedPoint ? hit.pickedPoint.y : null
   }
 
+  private getMeshFlags(mesh: AbstractMesh): {
+    name: string
+    mat: unknown
+    isNonSolidVeg: boolean
+    isRock: boolean
+    isWaterSky: boolean
+    isTerrain: boolean
+    isTreeCol: boolean
+  } {
+    const cached = this.meshFlags.get(mesh)
+    if (cached && cached.name === mesh.name && cached.mat === mesh.material) {
+      return cached
+    }
+    const lowerName = mesh.name.toLowerCase()
+    const flags = {
+      name: mesh.name,
+      mat: mesh.material,
+      isNonSolidVeg: this.computeIsNonSolidVegetation(mesh),
+      isRock: lowerName.includes('rock'),
+      isWaterSky:
+        lowerName.includes('water') ||
+        lowerName.includes('cloud') ||
+        lowerName.includes('sky'),
+      isTerrain: lowerName === 'terrain',
+      isTreeCol: mesh.name === TREE_COLLIDER_NAME,
+    }
+    this.meshFlags.set(mesh, flags)
+    return flags
+  }
+
   /** True for bush, plant, flower, grass, or foliage meshes (including GLB child meshes). */
-  private isNonSolidVegetation(mesh: AbstractMesh): boolean {
+  private computeIsNonSolidVegetation(mesh: AbstractMesh): boolean {
     let node: Node | null = mesh
     while (node) {
       const n = node.name.toLowerCase()
@@ -462,17 +553,13 @@ export class Movement {
     includeTreeColliders: boolean,
   ): boolean {
     if (!mesh.isPickable || !mesh.isEnabled()) return false
+    const flags = this.getMeshFlags(mesh)
     if (!mesh.isVisible) {
-      return includeTreeColliders && mesh.name === TREE_COLLIDER_NAME
+      return includeTreeColliders && flags.isTreeCol
     }
-    const name = mesh.name.toLowerCase()
-    if (name === 'terrain') return includeTerrain
-    if (name.includes('water') || name.includes('cloud') || name.includes('sky')) {
-      return false
-    }
-    if (this.isNonSolidVegetation(mesh)) {
-      return false
-    }
+    if (flags.isTerrain) return includeTerrain
+    if (flags.isWaterSky) return false
+    if (flags.isNonSolidVeg) return false
     return true
   }
 
@@ -572,7 +659,7 @@ export class Movement {
           highH,
         )
       ) {
-           return true
+        return true
       }
       if (
         this.railingSweepBlocked(
@@ -648,7 +735,7 @@ export class Movement {
       const hit = this.scene.pickWithRay(this.stepRay, this.groundPredicate)
       if (!hit || !hit.hit || !hit.pickedPoint) continue
 
-      const isRock = hit.pickedMesh?.name.toLowerCase().includes('rock') ?? false
+      const isRock = hit.pickedMesh ? this.getMeshFlags(hit.pickedMesh).isRock : false
       if (isRock) continue
       const normal = hit.getNormal(true)
       if (normal && normal.y < 0.65) continue
@@ -693,7 +780,7 @@ export class Movement {
     if (normal && normal.y >= this.walkableNormalY) return false
 
     // Never bypass steep boulder sides with step-up logic (keeps boulder collision solid)
-    const isRock = hit.pickedMesh?.name.toLowerCase().includes('rock') ?? false
+    const isRock = hit.pickedMesh ? this.getMeshFlags(hit.pickedMesh).isRock : false
     if (allowLowStep && !isRock && this.isLowStep(hit.pickedPoint, dx, dz)) {
       return false
     }
@@ -844,5 +931,4 @@ export class Movement {
   dispose(): void {
     this.health.dispose()
   }
-      }
-      
+}

@@ -40,8 +40,8 @@ export class MovePad {
     this.joyBase = document.createElement('div')
     this.joyBase.style.cssText =
       'position:fixed;left:22px;bottom:22px;width:124px;height:124px;border-radius:50%;' +
-      'border:2px solid rgba(255,255,255,0.28);background:rgba(12,18,24,0.42);' +
-      'backdrop-filter:blur(4px);z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;'
+      'border:2px solid rgba(255,255,255,0.28);background:rgba(12,18,24,0.56);' +
+      'z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;'
 
     this.joyKnob = document.createElement('div')
     this.joyKnob.style.cssText =
@@ -166,7 +166,7 @@ export class MovePad {
     btn.textContent = label
     btn.style.cssText =
       'width:58px;height:58px;border-radius:50%;border:1.5px solid rgba(255,255,255,0.32);' +
-      'background:rgba(12,18,24,0.52);backdrop-filter:blur(4px);color:#fff;' +
+      'background:rgba(12,18,24,0.64);color:#fff;' +
       'font-size:13px;font-weight:700;letter-spacing:0.5px;touch-action:none;cursor:pointer;'
 
     btn.addEventListener('pointerdown', (e) => {
@@ -184,7 +184,7 @@ export class MovePad {
   }
 
   private updateToggleHighlight(btn: HTMLButtonElement, active: boolean): void {
-    btn.style.background = active ? 'rgba(245,166,35,0.72)' : 'rgba(12,18,24,0.52)'
+    btn.style.background = active ? 'rgba(245,166,35,0.78)' : 'rgba(12,18,24,0.64)'
     btn.style.borderColor = active ? '#ffd166' : 'rgba(255,255,255,0.32)'
   }
 
@@ -237,6 +237,9 @@ export class MovePad {
     } else {
       this.joyX = dx / this.maxRadius
       this.joyZ = -dy / this.maxRadius
+      if (this.sprintToggle && this.joyZ < -0.25) {
+        this.setSprint(false)
+      }
     }
   }
 
@@ -254,6 +257,9 @@ export class MovePad {
     if (key === 'z' && !e.repeat) {
       this.proneQueued = true
       return
+    }
+    if ((key === 's' || key === 'arrowdown') && this.sprintToggle) {
+      this.setSprint(false)
     }
     this.keys.add(key)
   }

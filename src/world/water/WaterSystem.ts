@@ -72,6 +72,7 @@ export class WaterSystem {
     this.bankMat.emissiveColor = new Color3(0.1, 0.1, 0.095)
     this.bankMat.specularColor = new Color3(0.08, 0.08, 0.08)
     this.bankMat.backFaceCulling = false
+    this.bankMat.freeze()
 
     this.oceanMat = new StandardMaterial('realisticOceanMat', scene)
     this.oceanMat.diffuseTexture = this.oceanTex
@@ -85,19 +86,23 @@ export class WaterSystem {
     this.riverMesh = this.buildRiverRibbon(scene, 'riverWaterSurface', RIVER_WATER_Y, 17.4)
     this.riverMesh.material = this.riverMat
     this.riverMesh.isPickable = false
+    this.riverMesh.freezeWorldMatrix()
 
     this.riverDepthMesh = this.buildRiverRibbon(scene, 'riverWaterDepth', RIVER_WATER_Y - 0.42, 16.5)
     this.riverDepthMesh.material = this.riverDepthMat
     this.riverDepthMesh.isPickable = false
+    this.riverDepthMesh.freezeWorldMatrix()
 
     this.concreteBanksMesh = this.buildConcreteEmbankments(scene)
     this.concreteBanksMesh.material = this.bankMat
     this.concreteBanksMesh.isPickable = true
     this.concreteBanksMesh.checkCollisions = true
+    this.concreteBanksMesh.freezeWorldMatrix()
 
     this.oceanMesh = this.buildOceanRing(scene)
     this.oceanMesh.material = this.oceanMat
     this.oceanMesh.isPickable = false
+    this.oceanMesh.freezeWorldMatrix()
 
     this.underwaterOverlay = document.createElement('div')
     this.underwaterOverlay.style.cssText =

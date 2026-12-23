@@ -137,6 +137,7 @@ export class SkyWeatherSystem {
   private animObserver: Observer<Scene> | null = null
   private currentWeather: WeatherMode = 'clear'
   private animateClouds = true
+  private cloudUpdateAccum = 0
   private readonly scratchScale = new Vector3()
   private readonly scratchRot = new Quaternion()
   private readonly scratchPos = new Vector3()
@@ -343,12 +344,16 @@ export class SkyWeatherSystem {
     this.animObserver = this.scene.onBeforeRenderObservable.add(() => {
       if (!this.animateClouds) return
       const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() * 0.001)
+      this.cloudUpdateAccum += dt
+      if (this.cloudUpdateAccum < 0.08) return
+      const stepDt = this.cloudUpdateAccum
+      this.cloudUpdateAccum = 0
       const baseSpeed = WEATHER_PRESETS[this.currentWeather].cloudSpeed
 
       for (let i = 0; i < this.clouds.length; i++) {
         const c = this.clouds[i]
         if (!c) continue
-        c.x += baseSpeed * c.speedMul * dt
+        c.x += baseSpeed * c.speedMul * stepDt
         if (c.x > 900) c.x = -900
       }
 
@@ -362,7 +367,7 @@ export class SkyWeatherSystem {
     btn.type = 'button'
     btn.textContent = 'Weather: Clear'
     btn.style.cssText =
-      'position:fixed;right:8px;top:38px;z-index:35;padding:4px 10px;border-radius:14px;border:1px solid rgba(255,255,255,0.32);background:rgba(15,24,36,0.62);color:#eef6ff;font-family:monospace;font-size:11px;font-weight:600;backdrop-filter:blur(4px);cursor:pointer;touch-action:manipulation;'
+      'position:fixed;right:8px;top:38px;z-index:35;padding:4px 10px;border-radius:14px;border:1px solid rgba(255,255,255,0.32);background:rgba(15,24,36,0.74);color:#eef6ff;font-family:monospace;font-size:11px;font-weight:600;cursor:pointer;touch-action:manipulation;'
     btn.addEventListener('click', () => {
       const idx = WEATHER_ORDER.indexOf(this.currentWeather)
       const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length] ?? 'clear'

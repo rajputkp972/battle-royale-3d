@@ -79,7 +79,7 @@ export class PerformanceMonitor {
       gap: '6px',
       padding: '4px 8px',
       borderRadius: '999px',
-      backgroundColor: 'rgba(10, 12, 18, 0.62)',
+      backgroundColor: 'rgba(10, 12, 18, 0.74)',
       color: '#e8edf5',
       fontFamily:
         "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
@@ -87,7 +87,6 @@ export class PerformanceMonitor {
       lineHeight: '1.1',
       userSelect: 'none',
       pointerEvents: 'auto',
-      backdropFilter: 'blur(4px)',
     } satisfies Partial<CSSStyleDeclaration>)
     return div
   }

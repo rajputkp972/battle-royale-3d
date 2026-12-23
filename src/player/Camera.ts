@@ -10,14 +10,16 @@ export class Camera {
   private getHeightAt: ((x: number, z: number) => number) | null = null
   private followPos: (() => Vector3) | null = null
   private followHeightOffset: (() => number) | null = null
+  private followStance: (() => 'stand' | 'crouch' | 'prone') | null = null
 
   private readonly desiredRadius = 5.4
-  private readonly minCollisionRadius = 0.16
+  private readonly minCollisionRadius = 0.28
   private readonly shoulderOffset = 0.42
+  private smoothShoulder = 0.42
   /** Extra gap kept between the camera and a wall/ceiling (metres). */
   private readonly wallGap = 0.42
   /** Minimum clearance preserved even in very tight rooms/stairs (metres). */
-  private readonly tightWallGap = 0.18
+  private readonly tightWallGap = 0.2
   private readonly smoothTarget = new Vector3(0, 2, 0)
   private hasInitializedTarget = false
 
@@ -32,6 +34,10 @@ export class Camera {
   private readonly camUp = new Vector3()
   private readonly rayOrigin = new Vector3()
   private readonly rayDir = new Vector3()
+  private readonly blockerCache = new WeakMap<
+    AbstractMesh,
+    { name: string; mat: unknown; blocked: boolean }
+  >()
   private readonly blockerPredicate = (mesh: AbstractMesh): boolean =>
     this.isCameraBlocker(mesh)
 
@@ -45,12 +51,12 @@ export class Camera {
       new Vector3(0, 2, 0),
       scene,
     )
-    this.camera.minZ = 0.12
+    this.camera.minZ = 0.14
     this.camera.maxZ = 1800
     this.camera.lowerRadiusLimit = this.minCollisionRadius
     this.camera.upperRadiusLimit = 7.5
     this.camera.lowerBetaLimit = 0.38
-    this.camera.upperBetaLimit = Math.PI / 2 + 0.12
+    this.camera.upperBetaLimit = Math.PI / 2 + 0.04
     this.camera.panningSensibility = 0
     this.camera.wheelPrecision = 9999 // keep stable TPS distance
     this.camera.pinchPrecision = 9999 // avoid accidental mobile pinch zoom
@@ -63,9 +69,14 @@ export class Camera {
     this.getHeightAt = fn
   }
 
-  setFollowTarget(getPos: () => Vector3, getHeightOffset: () => number): void {
+  setFollowTarget(
+    getPos: () => Vector3,
+    getHeightOffset: () => number,
+    getStance?: () => 'stand' | 'crouch' | 'prone',
+  ): void {
     this.followPos = getPos
     this.followHeightOffset = getHeightOffset
+    this.followStance = getStance ?? null
   }
 
   attachControl(canvas: HTMLCanvasElement): void {
@@ -160,12 +171,25 @@ export class Camera {
       goalY = Math.min(goalY, Math.max(headStartY, headHit.pickedPoint.y - 0.26))
     }
 
+    const stance = this.followStance ? this.followStance() : 'stand'
+    // Keep camera closer to center when prone so the low body stays clearly framed while rotating
+    const targetShoulder = stance === 'prone' ? 0.16 : stance === 'crouch' ? 0.34 : this.shoulderOffset
+    this.smoothShoulder = Scalar.Lerp(this.smoothShoulder, targetShoulder, Math.min(1, dt * 8))
+
+    // Prevent orbiting beneath flat ground/roads while prone (eliminates black/clipped frames)
+    const targetMaxBeta = stance === 'prone' ? Math.PI / 2 - 0.12 : Math.PI / 2 + 0.04
+    this.camera.upperBetaLimit = Scalar.Lerp(
+      this.camera.upperBetaLimit ?? targetMaxBeta,
+      targetMaxBeta,
+      Math.min(1, dt * 10),
+    )
+
     // Check right-shoulder clearance from player center so target never enters a wall
     this.centerOrigin.set(pos.x, goalY, pos.z)
-    let safeShoulder = this.shoulderOffset
+    let safeShoulder = this.smoothShoulder
     this.shoulderRay.origin.copyFrom(this.centerOrigin)
     this.shoulderRay.direction.set(basis.rightX, 0, basis.rightZ)
-    this.shoulderRay.length = this.shoulderOffset + 0.28
+    this.shoulderRay.length = this.smoothShoulder + 0.28
     const shoulderHit = this.scene.pickWithRay(this.shoulderRay, this.blockerPredicate)
     if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.001) {
       safeShoulder = Math.max(0, shoulderHit.distance - 0.28)
@@ -304,6 +328,11 @@ export class Camera {
    */
   private isCameraBlocker(mesh: AbstractMesh): boolean {
     if (!mesh.isPickable || !mesh.isEnabled() || !mesh.isVisible) return false
+    const cached = this.blockerCache.get(mesh)
+    if (cached && cached.name === mesh.name && cached.mat === mesh.material) {
+      return cached.blocked
+    }
+    let blocked = true
     let node: Node | null = mesh
     while (node) {
       const n = node.name.toLowerCase()
@@ -331,24 +360,28 @@ export class Camera {
         n === 'green' ||
         n.endsWith('_green')
       ) {
-        return false
+        blocked = false
+        break
       }
       node = node.parent
     }
-    const matName = mesh.material?.name?.toLowerCase()
-    if (
-      matName &&
-      (matName.includes('bush') ||
-        matName.includes('plant') ||
-        matName.includes('foliage') ||
-        matName.includes('leaf') ||
-        matName.includes('flower') ||
-        matName.includes('grass') ||
-        matName === 'green_pbr')
-    ) {
-      return false
+    if (blocked) {
+      const matName = mesh.material?.name?.toLowerCase()
+      if (
+        matName &&
+        (matName.includes('bush') ||
+          matName.includes('plant') ||
+          matName.includes('foliage') ||
+          matName.includes('leaf') ||
+          matName.includes('flower') ||
+          matName.includes('grass') ||
+          matName === 'green_pbr')
+      ) {
+        blocked = false
+      }
     }
-    return true
+    this.blockerCache.set(mesh, { name: mesh.name, mat: mesh.material, blocked })
+    return blocked
   }
 
   dispose(): void {

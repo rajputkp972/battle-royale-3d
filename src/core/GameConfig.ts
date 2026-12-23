@@ -52,7 +52,7 @@ export const GameConfig = {
   engine: {
     antialias: true,
     preserveDrawingBuffer: false,
-    stencil: true,
+    stencil: false,
     powerPreference: 'high-performance' as const,
   },
   scene: {

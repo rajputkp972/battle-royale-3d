@@ -157,11 +157,12 @@ export class GrassSystem {
     material.diffuseColor = new Color3(0.28, 0.36, 0.18)
     material.specularColor = new Color3(0.02, 0.02, 0.02)
     material.backFaceCulling = false // blades visible from both sides
-    material.twoSidedLighting = true
+    material.twoSidedLighting = false
+    material.freeze()
     mesh.material = material
     mesh.isPickable = false
     mesh.receiveShadows = false
-    mesh.alwaysSelectAsActiveMesh = true
+    mesh.alwaysSelectAsActiveMesh = false
 
     return mesh
   }
@@ -188,7 +189,7 @@ export class GrassSystem {
     ]
 
     for (const o of offsets) {
-      this.appendIcosphere(positions, colors, indices, o.x, o.y, o.z, o.r, 1, o.c)
+      this.appendIcosphere(positions, colors, indices, o.x, o.y, o.z, o.r, 0, o.c)
     }
 
     mesh.setVerticesData('position', positions, false)
@@ -199,10 +200,11 @@ export class GrassSystem {
     material.diffuseColor = new Color3(1, 1, 1) // vertex colours carry the tint
     material.specularColor = new Color3(0.02, 0.02, 0.02)
     material.backFaceCulling = true
+    material.freeze()
     mesh.material = material
     mesh.isPickable = false
     mesh.receiveShadows = false
-    mesh.alwaysSelectAsActiveMesh = true
+    mesh.alwaysSelectAsActiveMesh = false
 
     return mesh
   }
@@ -392,5 +394,7 @@ export class GrassSystem {
 
     mesh.thinInstanceSetBuffer('matrix', matrices, 16, true)
     mesh.thinInstanceCount = n
+    mesh.thinInstanceRefreshBoundingInfo(true)
+    mesh.freezeWorldMatrix()
   }
 }

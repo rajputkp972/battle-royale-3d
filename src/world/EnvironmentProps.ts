@@ -34,6 +34,7 @@ export class EnvironmentProps {
     rockMat.emissiveColor = new Color3(0.11, 0.105, 0.1)
     rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
     rockMat.backFaceCulling = false
+    rockMat.freeze()
 
     const sandbagTex = new Texture('/assets/textures/sand.jpg', scene)
     sandbagTex.uScale = 2
@@ -42,29 +43,34 @@ export class EnvironmentProps {
     sandbagMat.diffuseTexture = sandbagTex
     sandbagMat.diffuseColor = new Color3(0.88, 0.82, 0.68)
     sandbagMat.specularColor = new Color3(0.05, 0.05, 0.05)
+    sandbagMat.freeze()
 
     const barrelTex = new Texture('/assets/textures/container.jpg', scene)
     const barrelMat = new StandardMaterial('steelBarrelMat', scene)
     barrelMat.diffuseTexture = barrelTex
     barrelMat.diffuseColor = new Color3(0.85, 0.36, 0.28)
     barrelMat.specularColor = new Color3(0.18, 0.18, 0.18)
+    barrelMat.freeze()
 
     this.rocksMesh = this.buildIslandRocks(scene)
     this.rocksMesh.name = 'islandCoverRocks'
     this.rocksMesh.material = rockMat
     this.rocksMesh.isPickable = true
     this.rocksMesh.checkCollisions = true
+    this.rocksMesh.freezeWorldMatrix()
 
     const props = this.buildSmallTacticalObjects(scene)
     this.sandbagsMesh = props.sandbags
     this.sandbagsMesh.material = sandbagMat
     this.sandbagsMesh.isPickable = true
     this.sandbagsMesh.checkCollisions = true
+    this.sandbagsMesh.freezeWorldMatrix()
 
     this.barrelsMesh = props.barrels
     this.barrelsMesh.material = barrelMat
     this.barrelsMesh.isPickable = true
     this.barrelsMesh.checkCollisions = true
+    this.barrelsMesh.freezeWorldMatrix()
 
     void this.loadGlbProps(scene)
   }
@@ -171,6 +177,13 @@ export class EnvironmentProps {
                 m.material.albedoColor = new Color3(0.56, 0.53, 0.49)
               }
             }
+          }
+        }
+        if (wrapper) {
+          wrapper.computeWorldMatrix(true)
+          for (const m of wrapper.getChildMeshes(false)) {
+            m.computeWorldMatrix(true)
+            m.freezeWorldMatrix()
           }
         }
       }),
