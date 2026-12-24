@@ -71,6 +71,8 @@ export class BuildingSystem {
   private readonly runwayMesh: Mesh
   private readonly allTextures: Texture[] = []
   private readonly wallStuccoTex: Texture
+  private readonly containerTex: Texture
+  private readonly asphaltTex: Texture
 
   private readonly watchtowerSpots: WatchtowerSpot[] = [
     { x: 32, z: 32, rotY: -0.78, targetHeight: 16.37 },
@@ -142,6 +144,7 @@ export class BuildingSystem {
     const containerTex = new Texture('/assets/textures/container.jpg', scene)
     containerTex.wrapU = Texture.WRAP_ADDRESSMODE
     containerTex.wrapV = Texture.WRAP_ADDRESSMODE
+    this.containerTex = containerTex
     this.allTextures.push(containerTex)
     const containerMat = new StandardMaterial('shippingContainerMat', scene)
     containerMat.diffuseTexture = containerTex
@@ -152,6 +155,7 @@ export class BuildingSystem {
     const runwayTex = new Texture('/assets/textures/asphalt.jpg', scene)
     runwayTex.wrapU = Texture.WRAP_ADDRESSMODE
     runwayTex.wrapV = Texture.WRAP_ADDRESSMODE
+    this.asphaltTex = runwayTex
     this.allTextures.push(runwayTex)
     const runwayMat = new StandardMaterial('airfieldRunwayMat', scene)
     runwayMat.diffuseTexture = runwayTex
@@ -406,15 +410,8 @@ export class BuildingSystem {
     railMat: StandardMaterial,
   ): void {
     const wallTex = this.wallStuccoTex
-    const asphaltTex = new Texture('/assets/textures/asphalt.jpg', scene)
-    asphaltTex.wrapU = Texture.WRAP_ADDRESSMODE
-    asphaltTex.wrapV = Texture.WRAP_ADDRESSMODE
-    this.allTextures.push(asphaltTex)
-
-    const containerTex = new Texture('/assets/textures/container.jpg', scene)
-    containerTex.wrapU = Texture.WRAP_ADDRESSMODE
-    containerTex.wrapV = Texture.WRAP_ADDRESSMODE
-    this.allTextures.push(containerTex)
+    const asphaltTex = this.asphaltTex
+    const containerTex = this.containerTex
 
     for (const m of wrapper.getChildMeshes(false)) {
       if (!(m instanceof Mesh)) continue

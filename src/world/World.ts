@@ -46,6 +46,7 @@ export class World {
   private readonly movePad: MovePad
   private readonly movement: Movement
   private readonly sharedTextures: Texture[] = []
+  private readonly sharedTextureMap = new Map<string, Texture>()
   private loopObserver: Observer<Scene> | null = null
 
   constructor(scene: Scene) {
@@ -134,10 +135,7 @@ export class World {
 
   private enhanceTerrainDetail(): void {
     // Use natural soil texture on terrain so earthy ground is clearly visible
-    const soilTex = new Texture('/assets/textures/soil.jpg', this.scene)
-    soilTex.uScale = 95
-    soilTex.vScale = 95
-    this.sharedTextures.push(soilTex)
+    const soilTex = this.getOrCreateTexture('/assets/textures/soil.jpg', 95)
 
     for (const mesh of this.scene.meshes) {
       if (
@@ -489,6 +487,20 @@ export class World {
     return mat
   }
 
+  private getOrCreateTexture(texUrl: string, uvRepeat: number): Texture {
+    const key = `${texUrl}|${uvRepeat}`
+    const cached = this.sharedTextureMap.get(key)
+    if (cached) return cached
+    const tex = new Texture(texUrl, this.scene)
+    tex.uScale = uvRepeat
+    tex.vScale = uvRepeat
+    tex.wrapU = Texture.WRAP_ADDRESSMODE
+    tex.wrapV = Texture.WRAP_ADDRESSMODE
+    this.sharedTextureMap.set(key, tex)
+    this.sharedTextures.push(tex)
+    return tex
+  }
+
   private sharedTexturedMaterial(
     name: string,
     texUrl: string,
@@ -498,12 +510,7 @@ export class World {
     const existing = this.scene.getMaterialByName(name) as StandardMaterial | null
     if (existing) return existing
     const mat = new StandardMaterial(name, this.scene)
-    const tex = new Texture(texUrl, this.scene)
-    tex.uScale = uvRepeat
-    tex.vScale = uvRepeat
-    tex.wrapU = Texture.WRAP_ADDRESSMODE
-    tex.wrapV = Texture.WRAP_ADDRESSMODE
-    this.sharedTextures.push(tex)
+    const tex = this.getOrCreateTexture(texUrl, uvRepeat)
     mat.diffuseTexture = tex
     mat.diffuseColor = tint
     mat.emissiveColor = new Color3(0.09, 0.08, 0.075)
@@ -524,5 +531,10 @@ export class World {
     this.character.dispose()
     this.skyWeather.dispose()
     this.water.dispose()
+    for (const tex of this.sharedTextures) {
+      tex.dispose()
+    }
+    this.sharedTextures.length = 0
+    this.sharedTextureMap.clear()
   }
 }

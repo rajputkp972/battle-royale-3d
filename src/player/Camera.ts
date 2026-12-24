@@ -41,6 +41,33 @@ export class Camera {
   private readonly blockerPredicate = (mesh: AbstractMesh): boolean =>
     this.isCameraBlocker(mesh)
 
+  // Idle raycast reuse caches (C5): invalidated on tiny input deltas or mesh-count changes
+  private static readonly CACHE_EPS = 1e-3
+  private cachedMeshCount = -1
+
+  private hasHeadCache = false
+  private headCacheX = 0
+  private headCacheY = 0
+  private headCacheZ = 0
+  private headCacheOffset = 0
+  private cachedHeadGoalY = 0
+
+  private hasShoulderCache = false
+  private shoulderCacheX = 0
+  private shoulderCacheY = 0
+  private shoulderCacheZ = 0
+  private shoulderCacheAlpha = 0
+  private shoulderCacheWidth = 0
+  private cachedSafeShoulder = 0
+
+  private hasBoomCache = false
+  private boomCacheX = 0
+  private boomCacheY = 0
+  private boomCacheZ = 0
+  private boomCacheAlpha = 0
+  private boomCacheBeta = 0
+  private cachedBoomNearest = Number.POSITIVE_INFINITY
+
   constructor(scene: Scene) {
     this.scene = scene
     this.camera = new ArcRotateCamera(
@@ -160,15 +187,42 @@ export class Camera {
     const pos = this.followPos()
     const heightOffset = this.followHeightOffset ? this.followHeightOffset() : 1.55
     const basis = this.getHorizontalBasis()
+    const eps = Camera.CACHE_EPS
+
+    // Invalidate all raycast caches if meshes are added/removed (e.g. async GLB load)
+    const meshCount = this.scene.meshes.length
+    if (meshCount !== this.cachedMeshCount) {
+      this.cachedMeshCount = meshCount
+      this.hasHeadCache = false
+      this.hasShoulderCache = false
+      this.hasBoomCache = false
+    }
 
     // Keep target Y safely below any low ceiling or stair underside
-    let goalY = pos.y + heightOffset
-    const headStartY = pos.y + Math.max(0.28, heightOffset - 0.42)
-    this.headRay.origin.set(pos.x, headStartY, pos.z)
-    this.headRay.length = goalY - headStartY + 0.3
-    const headHit = this.scene.pickWithRay(this.headRay, this.blockerPredicate)
-    if (headHit && headHit.hit && headHit.pickedPoint) {
-      goalY = Math.min(goalY, Math.max(headStartY, headHit.pickedPoint.y - 0.26))
+    let goalY: number
+    if (
+      this.hasHeadCache &&
+      Math.abs(pos.x - this.headCacheX) <= eps &&
+      Math.abs(pos.y - this.headCacheY) <= eps &&
+      Math.abs(pos.z - this.headCacheZ) <= eps &&
+      Math.abs(heightOffset - this.headCacheOffset) <= eps
+    ) {
+      goalY = this.cachedHeadGoalY
+    } else {
+      goalY = pos.y + heightOffset
+      const headStartY = pos.y + Math.max(0.28, heightOffset - 0.42)
+      this.headRay.origin.set(pos.x, headStartY, pos.z)
+      this.headRay.length = goalY - headStartY + 0.3
+      const headHit = this.scene.pickWithRay(this.headRay, this.blockerPredicate)
+      if (headHit && headHit.hit && headHit.pickedPoint) {
+        goalY = Math.min(goalY, Math.max(headStartY, headHit.pickedPoint.y - 0.26))
+      }
+      this.hasHeadCache = true
+      this.headCacheX = pos.x
+      this.headCacheY = pos.y
+      this.headCacheZ = pos.z
+      this.headCacheOffset = heightOffset
+      this.cachedHeadGoalY = goalY
     }
 
     const stance = this.followStance ? this.followStance() : 'stand'
@@ -186,13 +240,32 @@ export class Camera {
 
     // Check right-shoulder clearance from player center so target never enters a wall
     this.centerOrigin.set(pos.x, goalY, pos.z)
-    let safeShoulder = this.smoothShoulder
-    this.shoulderRay.origin.copyFrom(this.centerOrigin)
-    this.shoulderRay.direction.set(basis.rightX, 0, basis.rightZ)
-    this.shoulderRay.length = this.smoothShoulder + 0.28
-    const shoulderHit = this.scene.pickWithRay(this.shoulderRay, this.blockerPredicate)
-    if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.001) {
-      safeShoulder = Math.max(0, shoulderHit.distance - 0.28)
+    let safeShoulder: number
+    if (
+      this.hasShoulderCache &&
+      Math.abs(pos.x - this.shoulderCacheX) <= eps &&
+      Math.abs(goalY - this.shoulderCacheY) <= eps &&
+      Math.abs(pos.z - this.shoulderCacheZ) <= eps &&
+      Math.abs(this.camera.alpha - this.shoulderCacheAlpha) <= eps &&
+      Math.abs(this.smoothShoulder - this.shoulderCacheWidth) <= eps
+    ) {
+      safeShoulder = this.cachedSafeShoulder
+    } else {
+      safeShoulder = this.smoothShoulder
+      this.shoulderRay.origin.copyFrom(this.centerOrigin)
+      this.shoulderRay.direction.set(basis.rightX, 0, basis.rightZ)
+      this.shoulderRay.length = this.smoothShoulder + 0.28
+      const shoulderHit = this.scene.pickWithRay(this.shoulderRay, this.blockerPredicate)
+      if (shoulderHit && shoulderHit.hit && shoulderHit.distance > 0.001) {
+        safeShoulder = Math.max(0, shoulderHit.distance - 0.28)
+      }
+      this.hasShoulderCache = true
+      this.shoulderCacheX = pos.x
+      this.shoulderCacheY = goalY
+      this.shoulderCacheZ = pos.z
+      this.shoulderCacheAlpha = this.camera.alpha
+      this.shoulderCacheWidth = this.smoothShoulder
+      this.cachedSafeShoulder = safeShoulder
     }
 
     const goalX = pos.x + basis.rightX * safeShoulder
@@ -225,70 +298,90 @@ export class Camera {
 
     this.camera.target.copyFrom(this.smoothTarget)
 
-    // Direction from target toward camera position and orthogonal camera up vector
+    // Direction from target toward camera position
     const sinB = Math.sin(this.camera.beta)
     const cosB = Math.cos(this.camera.beta)
     const cosA = Math.cos(this.camera.alpha)
     const sinA = Math.sin(this.camera.alpha)
     this.dir.set(sinB * cosA, cosB, sinB * sinA).normalize()
-    this.camUp.set(-cosB * cosA, sinB, -cosB * sinA).normalize()
 
     let targetRadius = this.desiredRadius
 
     // Clear-origin 5-ray pyramid: probes side/up clearances first so no ray starts inside
     // a wall, then checks center + left/right/up/down rays with gentle outward fan.
     const t = this.smoothTarget
-    const len = this.desiredRadius + this.wallGap
-    const safeR = this.safeOffsetDist(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, 1, 0.28)
-    const safeL = this.safeOffsetDist(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, -1, 0.28)
-    const safeU = this.safeOffsetDist(
-      t.x,
-      t.y,
-      t.z,
-      this.camUp.x,
-      this.camUp.y,
-      this.camUp.z,
-      1,
-      0.24,
-    )
-    const safeD = this.safeOffsetDist(
-      t.x,
-      t.y,
-      t.z,
-      this.camUp.x,
-      this.camUp.y,
-      this.camUp.z,
-      -1,
-      0.22,
-    )
+    let nearest: number
+    if (
+      this.hasBoomCache &&
+      Math.abs(t.x - this.boomCacheX) <= eps &&
+      Math.abs(t.y - this.boomCacheY) <= eps &&
+      Math.abs(t.z - this.boomCacheZ) <= eps &&
+      Math.abs(this.camera.alpha - this.boomCacheAlpha) <= eps &&
+      Math.abs(this.camera.beta - this.boomCacheBeta) <= eps
+    ) {
+      nearest = this.cachedBoomNearest
+    } else {
+      this.camUp.set(-cosB * cosA, sinB, -cosB * sinA).normalize()
+      const len = this.desiredRadius + this.wallGap
+      const safeR = this.safeOffsetDist(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, 1, 0.28)
+      const safeL = this.safeOffsetDist(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, -1, 0.28)
+      const safeU = this.safeOffsetDist(
+        t.x,
+        t.y,
+        t.z,
+        this.camUp.x,
+        this.camUp.y,
+        this.camUp.z,
+        1,
+        0.24,
+      )
+      const safeD = this.safeOffsetDist(
+        t.x,
+        t.y,
+        t.z,
+        this.camUp.x,
+        this.camUp.y,
+        this.camUp.z,
+        -1,
+        0.22,
+      )
 
-    const nearest = Math.min(
-      this.boomDistance(t.x, t.y, t.z, 0, 0, 0, 0, 0, len),
-      this.boomDistance(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, safeR, 0.16, len),
-      this.boomDistance(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, -safeL, -0.16, len),
-      this.boomDistance(
-        t.x,
-        t.y,
-        t.z,
-        this.camUp.x,
-        this.camUp.y,
-        this.camUp.z,
-        safeU,
-        0.12,
-        len,
-      ),
-      this.boomDistance(
-        t.x,
-        t.y,
-        t.z,
-        this.camUp.x,
-        this.camUp.y,
-        this.camUp.z,
-        -safeD,
-        -0.1,
-        len,
-      ),
-    )
+      nearest = Math.min(
+        this.boomDistance(t.x, t.y, t.z, 0, 0, 0, 0, 0, len),
+        this.boomDistance(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, safeR, 0.16, len),
+        this.boomDistance(t.x, t.y, t.z, basis.rightX, 0, basis.rightZ, -safeL, -0.16, len),
+        this.boomDistance(
+          t.x,
+          t.y,
+          t.z,
+          this.camUp.x,
+          this.camUp.y,
+          this.camUp.z,
+          safeU,
+          0.12,
+          len,
+        ),
+        this.boomDistance(
+          t.x,
+          t.y,
+          t.z,
+          this.camUp.x,
+          this.camUp.y,
+          this.camUp.z,
+          -safeD,
+          -0.1,
+          len,
+        ),
+      )
+
+      this.hasBoomCache = true
+      this.boomCacheX = t.x
+      this.boomCacheY = t.y
+      this.boomCacheZ = t.z
+      this.boomCacheAlpha = this.camera.alpha
+      this.boomCacheBeta = this.camera.beta
+      this.cachedBoomNearest = nearest
+    }
 
     if (nearest !== Number.POSITIVE_INFINITY) {
       const gap = nearest < this.minCollisionRadius + this.wallGap ? this.tightWallGap : this.wallGap
