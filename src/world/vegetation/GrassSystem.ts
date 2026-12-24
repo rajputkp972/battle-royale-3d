@@ -7,6 +7,7 @@ import {
   Scene,
   StandardMaterial,
   Vector3,
+  VertexData,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
 import { BUILDING_PADS } from '../terrain/BuildingPads'
@@ -82,7 +83,6 @@ export class GrassSystem {
 
   private readonly grassTransforms: VegetationTransform[] = []
   private readonly bushTransforms: VegetationTransform[] = []
-  private readonly bushColliders: Mesh | null
 
   constructor(
     scene: Scene,
@@ -95,7 +95,6 @@ export class GrassSystem {
     this.precomputeTransforms()
     this.applyTransforms(this.grassMesh, this.grassTransforms)
     this.applyTransforms(this.bushMesh, this.bushTransforms)
-    this.bushColliders = this.buildBushColliders()
   }
 
   /**
@@ -106,9 +105,10 @@ export class GrassSystem {
 
   /** Releases GPU resources. */
   dispose(): void {
+    this.grassMesh.material?.dispose()
+    this.bushMesh.material?.dispose()
     this.grassMesh.dispose()
     this.bushMesh.dispose()
-    this.bushColliders?.dispose()
   }
 
   // --- Base mesh creation ----------------------------------------
@@ -150,7 +150,14 @@ export class GrassSystem {
       )
     }
 
+    // Upward normals give uniform, sunlit grass blades without dark back-faces
+    const normals: number[] = []
+    for (let i = 0; i < positions.length; i += 3) {
+      normals.push(0, 1, 0)
+    }
+
     mesh.setVerticesData('position', positions, false)
+    mesh.setVerticesData('normal', normals, false)
     mesh.setIndices(indices)
 
     const material = new StandardMaterial('grassMat', this.scene)
@@ -192,7 +199,11 @@ export class GrassSystem {
       this.appendIcosphere(positions, colors, indices, o.x, o.y, o.z, o.r, 0, o.c)
     }
 
+    const normals: number[] = []
+    VertexData.ComputeNormals(positions, indices, normals)
+
     mesh.setVerticesData('position', positions, false)
+    mesh.setVerticesData('normal', normals, false)
     mesh.setVerticesData('color', colors, false)
     mesh.setIndices(indices)
 
@@ -207,31 +218,6 @@ export class GrassSystem {
     mesh.alwaysSelectAsActiveMesh = false
 
     return mesh
-  }
-
-  /** Invisible solid cylinders so bushes block movement (one merged pickable mesh). */
-  private buildBushColliders(): Mesh | null {
-    if (this.bushTransforms.length === 0) return null
-    const parts: Mesh[] = []
-    for (let i = 0; i < this.bushTransforms.length; i++) {
-      const t = this.bushTransforms[i]
-      if (!t) continue
-      const h = 1.15 * t.scale
-      const cyl = MeshBuilder.CreateCylinder(
-        `bushCol_${i}`,
-        { diameter: 1.4 * t.scale, height: h, tessellation: 6 },
-        this.scene,
-      )
-      cyl.bakeTransformIntoVertices(Matrix.Translation(t.x, t.y + h * 0.5 - 0.1, t.z))
-      parts.push(cyl)
-    }
-    const merged = Mesh.MergeMeshes(parts, true, true)
-    if (!merged) return null
-    merged.name = 'bushColliders'
-    merged.isVisible = false
-    merged.isPickable = true
-    merged.freezeWorldMatrix()
-    return merged
   }
 
   /** Appends a low-subdivision icosphere's vertices/indices (+ flat colour) to the arrays. */
@@ -378,17 +364,17 @@ export class GrassSystem {
     const matrices = new Float32Array(n * 16)
     const scratch = new Matrix()
     const rotQuat = new Quaternion()
+    const scratchScale = new Vector3()
+    const scratchPos = new Vector3()
 
     for (let i = 0; i < n; i++) {
       const t = transforms[i]
       if (!t) continue
-      Quaternion.FromEulerAnglesToRef(t.rotY, 0, 0, rotQuat)
-      Matrix.ComposeToRef(
-        new Vector3(t.scale, t.scale, t.scale),
-        rotQuat,
-        new Vector3(t.x, t.y, t.z),
-        scratch,
-      )
+      // Rotate around Y axis (yaw) so grass tufts and bushes stand upright on the ground
+      Quaternion.FromEulerAnglesToRef(0, t.rotY, 0, rotQuat)
+      scratchScale.set(t.scale, t.scale, t.scale)
+      scratchPos.set(t.x, t.y, t.z)
+      Matrix.ComposeToRef(scratchScale, rotQuat, scratchPos, scratch)
       scratch.copyToArray(matrices, i * 16)
     }
 
