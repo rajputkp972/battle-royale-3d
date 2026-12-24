@@ -3,10 +3,12 @@ const MAX_HEALTH = 100
 const SAFE_FALL_METRES = 4
 /** Health removed per metre of fall beyond the safe height. */
 const DAMAGE_PER_METRE = 15
+/** Milliseconds before automatically recovering after hitting 0 HP. */
+const RESPAWN_DELAY_MS = 2000
 
 /**
- * Simple health with fall damage, a small bar (top-left, under the FPS panel)
- * and a short red flash when hurt.
+ * Simple health with fall damage, a small bar (top-left, under the FPS panel),
+ * automatic recovery after 0 HP, and a short red flash when hurt.
  */
 export class Health {
   private current = MAX_HEALTH
@@ -15,6 +17,7 @@ export class Health {
   private readonly label: HTMLSpanElement
   private readonly flash: HTMLDivElement
   private flashTimer = 0
+  private respawnTimer = 0
 
   constructor() {
     this.wrap = document.createElement('div')
@@ -52,6 +55,7 @@ export class Health {
 
   /** Damage for a fall of `fallDistance` metres (only beyond the safe height). */
   applyFallDamage(fallDistance: number): void {
+    if (this.current <= 0) return
     const damage = Math.round((fallDistance - SAFE_FALL_METRES) * DAMAGE_PER_METRE)
     if (damage <= 0) return
     this.current = Math.max(0, this.current - damage)
@@ -63,10 +67,21 @@ export class Health {
       this.flash.style.transition = 'opacity 0.5s ease-out'
       this.flash.style.opacity = '0'
     }, 60)
+
+    if (this.current === 0 && this.respawnTimer === 0) {
+      this.respawnTimer = window.setTimeout(() => {
+        this.respawnTimer = 0
+        this.reset()
+      }, RESPAWN_DELAY_MS)
+    }
   }
 
   /** Full health again (used after respawn). */
   reset(): void {
+    if (this.respawnTimer !== 0) {
+      window.clearTimeout(this.respawnTimer)
+      this.respawnTimer = 0
+    }
     this.current = MAX_HEALTH
     this.refresh()
   }
@@ -76,11 +91,13 @@ export class Health {
     this.fill.style.width = `${Math.round(ratio * 100)}%`
     this.fill.style.background =
       ratio > 0.55 ? '#5fd068' : ratio > 0.25 ? '#e8b23a' : '#d64545'
-    this.label.textContent = `${this.current}`
+    this.label.textContent = this.current > 0 ? `${this.current}` : '0 - RECOVERING'
   }
 
   dispose(): void {
     window.clearTimeout(this.flashTimer)
+    window.clearTimeout(this.respawnTimer)
+    this.respawnTimer = 0
     this.wrap.remove()
     this.flash.remove()
   }

@@ -69,7 +69,7 @@ export class TreeSystem {
     this.shadowDiscMesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2))
     this.shadowDiscMesh.material = shadowMat
     this.shadowDiscMesh.isPickable = false
-    this.shadowDiscMesh.alwaysSelectAsActiveMesh = true
+    this.shadowDiscMesh.alwaysSelectAsActiveMesh = false
 
     const forest = this.generateGlbForest()
     this.pineTotal = forest.pineSpots.length
@@ -83,7 +83,9 @@ export class TreeSystem {
         16,
         true,
       )
+      this.shadowDiscMesh.thinInstanceRefreshBoundingInfo(true)
     }
+    this.shadowDiscMesh.freezeWorldMatrix()
 
     // Build single merged solid trunk collider for all trees (0 draw calls, blocks player)
     const allTrees = [...forest.pineSpots, ...forest.leafySpots, ...forest.twistedSpots]
