@@ -399,6 +399,7 @@ export class BuildingSystem {
           this.openGlbDoors(wrapper)
           if (p.file === 'village_house.glb') {
             this.removeVillageWindowCrossBars(wrapper)
+            this.removeVillageHouseGreenery(wrapper)
           } else if (p.file === 'colourfull_house.glb') {
             this.separateColourfullHouseSeams(wrapper)
           }
@@ -479,6 +480,16 @@ export class BuildingSystem {
         if (!keptTextures.has(tex)) {
           tex.dispose()
         }
+      }
+    }
+  }
+
+  /** Removes the low-poly green shrub/plant mesh baked inside village_house.glb courtyards. */
+  private removeVillageHouseGreenery(wrapper: TransformNode): void {
+    for (const m of [...wrapper.getChildMeshes(false)]) {
+      const lower = m.name.toLowerCase()
+      if (lower.includes('green') || lower.includes('bush') || lower.includes('plant')) {
+        m.dispose(false, false)
       }
     }
   }

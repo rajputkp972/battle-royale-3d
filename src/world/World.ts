@@ -132,6 +132,7 @@ export class World {
       const rawDt = Math.max(0.001, this.scene.getEngine().getDeltaTime() * 0.001)
       this.movement.update(rawDt)
       this.camera.update(Math.min(0.05, rawDt))
+      this.lighting.updateFocus(this.character.position)
     })
   }
 
@@ -642,6 +643,7 @@ export class World {
     this.buildings.dispose()
     this.props.dispose()
     this.terrain.dispose()
+    this.lighting.dispose()
     for (const m of this.structureMeshes) {
       if (!m.isDisposed()) m.dispose()
     }

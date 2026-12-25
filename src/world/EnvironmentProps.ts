@@ -1,6 +1,8 @@
 import {
   BaseTexture,
   Color3,
+  DynamicTexture,
+  Geometry,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -31,15 +33,15 @@ export class EnvironmentProps {
   constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
     this.getHeightAt = getHeightAt
 
-    const rockTex = this.trackTexture(new Texture('/assets/textures/soil.jpg', scene))
-    rockTex.uScale = 2
-    rockTex.vScale = 2
+    const rockTex = this.createGraniteRockTexture(scene)
+    this.textures.push(rockTex)
     const rockMat = this.trackMaterial(new StandardMaterial('islandRockMat', scene))
     rockMat.diffuseTexture = rockTex
-    // Clean natural grey-brown stone tone (no green tint)
-    rockMat.diffuseColor = new Color3(0.62, 0.6, 0.58)
-    rockMat.emissiveColor = new Color3(0.11, 0.105, 0.1)
-    rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    // Weathered natural granite-stone tone matching warm earthy terrain
+    rockMat.diffuseColor = new Color3(0.92, 0.89, 0.84)
+    rockMat.emissiveColor = new Color3(0.08, 0.075, 0.07)
+    rockMat.specularColor = new Color3(0.07, 0.07, 0.07)
+    rockMat.specularPower = 24
     rockMat.backFaceCulling = true // closed organic boulders
     rockMat.freeze()
 
@@ -47,9 +49,10 @@ export class EnvironmentProps {
     // and avoid PBR shader cost across 12 large cover rocks.
     this.glbRockMat = this.trackMaterial(new StandardMaterial('glbRockStoneMat', scene))
     this.glbRockMat.diffuseTexture = rockTex
-    this.glbRockMat.diffuseColor = new Color3(0.6, 0.58, 0.55)
-    this.glbRockMat.emissiveColor = new Color3(0.1, 0.095, 0.09)
-    this.glbRockMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    this.glbRockMat.diffuseColor = new Color3(0.9, 0.87, 0.82)
+    this.glbRockMat.emissiveColor = new Color3(0.08, 0.075, 0.07)
+    this.glbRockMat.specularColor = new Color3(0.07, 0.07, 0.07)
+    this.glbRockMat.specularPower = 24
     this.glbRockMat.backFaceCulling = false
     this.glbRockMat.freeze()
 
@@ -142,11 +145,123 @@ export class EnvironmentProps {
     return mat
   }
 
+  /**
+   * Generates a seamless tileable 256×256 weathered granite stone texture
+   * (mottled mineral grain, hairline fractures, dusty earth highlights)
+   * with zero extra network download.
+   */
+  private createGraniteRockTexture(scene: Scene): DynamicTexture {
+    const size = 256
+    const tex = new DynamicTexture('graniteRockTex', { width: size, height: size }, scene, true)
+    tex.wrapU = Texture.WRAP_ADDRESSMODE
+    tex.wrapV = Texture.WRAP_ADDRESSMODE
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D
+
+    // Neutral weathered grey-brown granite base
+    ctx.fillStyle = '#7c766d'
+    ctx.fillRect(0, 0, size, size)
+
+    let s = 48271
+    const rand = (): number => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+      return (s % 10000) / 10000
+    }
+
+    // Wrap helper so blotches tile seamlessly across rock UV borders
+    const drawWrappedCircle = (cx: number, cy: number, r: number, color: string): void => {
+      ctx.fillStyle = color
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const x = cx + ox
+          const y = cy + oy
+          if (x + r < 0 || x - r > size || y + r < 0 || y - r > size) continue
+          ctx.beginPath()
+          ctx.arc(x, y, r, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    }
+
+    // Large muted rock tone variation (warm sandstone / cool slate / shaded stone)
+    const blotchColors = [
+      'rgba(98, 92, 84, 0.28)',
+      'rgba(142, 134, 122, 0.24)',
+      'rgba(78, 74, 68, 0.26)',
+      'rgba(128, 118, 102, 0.2)',
+    ]
+    for (let i = 0; i < 65; i++) {
+      const c = blotchColors[Math.floor(rand() * blotchColors.length)] ?? blotchColors[0]!
+      drawWrappedCircle(rand() * size, rand() * size, 12 + rand() * 34, c)
+    }
+
+    // Fine granite mineral speckles (dark mica + pale quartz)
+    for (let i = 0; i < 520; i++) {
+      const light = rand() < 0.48
+      const r = 1 + rand() * 3.2
+      const color = light
+        ? `rgba(176, 168, 154, ${(0.12 + rand() * 0.2).toFixed(2)})`
+        : `rgba(52, 48, 43, ${(0.14 + rand() * 0.24).toFixed(2)})`
+      drawWrappedCircle(rand() * size, rand() * size, r, color)
+    }
+
+    // Subtle geological hairline cracks
+    ctx.strokeStyle = 'rgba(42, 38, 33, 0.34)'
+    for (let i = 0; i < 14; i++) {
+      let x = rand() * size
+      let y = rand() * size
+      ctx.lineWidth = 0.8 + rand() * 1.4
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      const segs = 3 + Math.floor(rand() * 4)
+      for (let j = 0; j < segs; j++) {
+        x += (rand() - 0.5) * 48
+        y += (rand() - 0.5) * 32
+        ctx.lineTo(x, y)
+      }
+      ctx.stroke()
+    }
+
+    tex.update(true)
+    return tex
+  }
+
+  /**
+   * Projects box/triplanar UVs onto a mesh using its dominant normal axis
+   * so stone texture never stretches into vertical stripes on rock flanks.
+   */
+  private applyBoxWorldUvs(mesh: Mesh, tilePerMetre: number, scaleFactor = 1): void {
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind)
+    const normals = mesh.getVerticesData(VertexBuffer.NormalKind)
+    if (!positions || !normals) return
+    const uvs = new Float32Array((positions.length / 3) * 2)
+    const f = tilePerMetre * scaleFactor
+    for (let i = 0, vi = 0; vi < positions.length; i += 2, vi += 3) {
+      const px = positions[vi] ?? 0
+      const py = positions[vi + 1] ?? 0
+      const pz = positions[vi + 2] ?? 0
+      const nx = Math.abs(normals[vi] ?? 0)
+      const ny = Math.abs(normals[vi + 1] ?? 0)
+      const nz = Math.abs(normals[vi + 2] ?? 0)
+      if (ny >= nx && ny >= nz) {
+        uvs[i] = px * f
+        uvs[i + 1] = pz * f
+      } else if (nx >= nz) {
+        uvs[i] = pz * f
+        uvs[i + 1] = py * f
+      } else {
+        uvs[i] = px * f
+        uvs[i + 1] = py * f
+      }
+    }
+    mesh.setVerticesData(VertexBuffer.UVKind, uvs, false)
+  }
+
   private async loadGlbProps(scene: Scene): Promise<void> {
     const assets = AssetManager.forScene(scene)
     const folder = '/assets/environment/'
     const replacedRockTextures = new Set<BaseTexture>()
     const ownTextures = new Set<BaseTexture>(this.textures)
+    const projectedGeoms = new Set<Geometry>()
 
     const placements: Array<{
       file: string
@@ -195,13 +310,15 @@ export class EnvironmentProps {
 
     await Promise.all(
       placements.map(async (p) => {
+        const probeR = p.foliage ? 1.5 : 2.6
         const h0 = this.getHeightAt(p.x, p.z)
-        const h1 = this.getHeightAt(p.x + 1.5, p.z)
-        const h2 = this.getHeightAt(p.x - 1.5, p.z)
-        const h3 = this.getHeightAt(p.x, p.z + 1.5)
-        const h4 = this.getHeightAt(p.x, p.z - 1.5)
+        const h1 = this.getHeightAt(p.x + probeR, p.z)
+        const h2 = this.getHeightAt(p.x - probeR, p.z)
+        const h3 = this.getHeightAt(p.x, p.z + probeR)
+        const h4 = this.getHeightAt(p.x, p.z - probeR)
         const minGround = Math.min(h0, h1, h2, h3, h4)
-        const sink = p.foliage ? 0.35 : Math.min(1.2, p.targetHeight * 0.24)
+        // Sink boulders deeper so undersides stay firmly grounded on hillsides
+        const sink = p.foliage ? 0.35 : Math.max(1.0, p.targetHeight * 0.36)
         const gy = minGround - sink
 
         const wrapper = await assets.placeModel(
@@ -235,11 +352,19 @@ export class EnvironmentProps {
         }
 
         if (p.file.startsWith('rock_')) {
+          // Ensure world matrices reflect AssetManager scaling before computing UV scale
+          wrapper.computeWorldMatrix(true)
           // Swap embedded PBR/moss material to shared frozen stone StandardMaterial
           for (const m of wrapper.getChildMeshes(false)) {
             m.name = `glbRock_${m.name}`
             m.isPickable = true
             m.checkCollisions = true
+            if (m instanceof Mesh && m.geometry && !projectedGeoms.has(m.geometry)) {
+              m.computeWorldMatrix(true)
+              const ws = m.getWorldMatrix().getRow(0)?.length() ?? 1
+              this.applyBoxWorldUvs(m, 0.28, Math.max(0.01, ws))
+              projectedGeoms.add(m.geometry)
+            }
             const oldMat = m.material
             if (oldMat && oldMat !== this.glbRockMat) {
               if (oldMat instanceof PBRMaterial) {
@@ -283,21 +408,30 @@ export class EnvironmentProps {
   }
 
   private createOrganicBoulder(scene: Scene, seed: number): Mesh {
-    const rock = MeshBuilder.CreatePolyhedron(
+    // Smooth organic low-poly boulder (80 tris, welded vertices = no origami sharp blocks)
+    const rock = MeshBuilder.CreateIcoSphere(
       `rockTemplate_${seed}`,
-      { type: 2, size: 1.0 },
+      { radius: 1.0, subdivisions: 1, flat: false },
       scene,
     )
     const positions = rock.getVerticesData(VertexBuffer.PositionKind)
     if (positions) {
       let s = (seed * 9301 + 49297) >>> 0
+      // Quantize position key so welded vertices stay welded during displacement
+      const dispMap = new Map<string, number>()
       for (let i = 0; i < positions.length; i += 3) {
         const vx = positions[i] ?? 0
         const vy = positions[i + 1] ?? 0
         const vz = positions[i + 2] ?? 0
-        s = (s * 1664525 + 1013904223) >>> 0
-        const jitter = 0.78 + ((s % 1000) / 1000) * 0.44
-        const flattenY = vy < 0 ? 0.65 : 0.88
+        const key = `${Math.round(vx * 100)},${Math.round(vy * 100)},${Math.round(vz * 100)}`
+        let jitter = dispMap.get(key)
+        if (jitter === undefined) {
+          s = (s * 1664525 + 1013904223) >>> 0
+          jitter = 0.8 + ((s % 1000) / 1000) * 0.4
+          dispMap.set(key, jitter)
+        }
+        // Broad grounded base and slightly flattened natural summit
+        const flattenY = vy < 0 ? 0.62 : 0.86
         positions[i] = vx * jitter
         positions[i + 1] = vy * jitter * flattenY
         positions[i + 2] = vz * jitter
@@ -392,8 +526,8 @@ export class EnvironmentProps {
 
           const mainRock = tmpl.clone(`squadRockMain_${placed}`)
           scratchScale.set(sx, sy, sz)
-          Quaternion.FromEulerAnglesToRef(rand() * 0.16, rotY, rand() * 0.16, scratchRot)
-          scratchPos.set(x, y + sy * 0.1 - 0.8, z)
+          Quaternion.FromEulerAnglesToRef(rand() * 0.14, rotY, rand() * 0.14, scratchRot)
+          scratchPos.set(x, y - sy * 0.12 - 0.85, z)
           Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchMatrix)
           mainRock.bakeTransformIntoVertices(scratchMatrix)
           rockParts.push(mainRock)
@@ -405,8 +539,8 @@ export class EnvironmentProps {
           const sideSy = 3.0 + rand() * 1.3
           const sideRock = sideTmpl.clone(`squadRockSide_${placed}`)
           scratchScale.set(4.0 + rand() * 1.6, sideSy, 3.4 + rand() * 1.4)
-          Quaternion.FromEulerAnglesToRef(rand() * 0.18, rotY + 0.75, rand() * 0.18, scratchRot)
-          scratchPos.set(x + ox, sideY + sideSy * 0.1 - 0.65, z + oz)
+          Quaternion.FromEulerAnglesToRef(rand() * 0.16, rotY + 0.75, rand() * 0.16, scratchRot)
+          scratchPos.set(x + ox, sideY - sideSy * 0.12 - 0.75, z + oz)
           Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchMatrix)
           sideRock.bakeTransformIntoVertices(scratchMatrix)
           rockParts.push(sideRock)
@@ -419,8 +553,8 @@ export class EnvironmentProps {
 
           const clone = tmpl.clone(`islandRock_${placed}`)
           scratchScale.set(sx, sy, sz)
-          Quaternion.FromEulerAnglesToRef(rand() * 0.22, rotY, rand() * 0.22, scratchRot)
-          scratchPos.set(x, y + sy * 0.12 - 0.5, z)
+          Quaternion.FromEulerAnglesToRef(rand() * 0.18, rotY, rand() * 0.18, scratchRot)
+          scratchPos.set(x, y - sy * 0.14 - 0.65, z)
           Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchMatrix)
           clone.bakeTransformIntoVertices(scratchMatrix)
           rockParts.push(clone)
@@ -434,8 +568,9 @@ export class EnvironmentProps {
       t.dispose()
     }
 
-    const merged = Mesh.MergeMeshes(rockParts, true, true)
-    return merged ?? (rockParts[0] as Mesh)
+    const merged = Mesh.MergeMeshes(rockParts, true, true) ?? (rockParts[0] as Mesh)
+    this.applyBoxWorldUvs(merged, 0.28, 1)
+    return merged
   }
 
   private buildSmallTacticalObjects(scene: Scene): { sandbags: Mesh; barrels: Mesh } {

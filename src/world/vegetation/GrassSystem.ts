@@ -268,7 +268,7 @@ export class GrassSystem {
     ctx.fillRect(0, size - 34, size, 34)
     ctx.globalCompositeOperation = 'source-over'
 
-    tex.update(false)
+    tex.update(true)
     return tex
   }
 
@@ -291,20 +291,20 @@ export class GrassSystem {
     const cx = size * 0.5
     const rootY = size - 6
 
-    // 1. Branching woody stems/twigs inside the shrub
+    // 1. Subtle dark woody stems tucked low inside the shrub core
     ctx.lineCap = 'round'
-    for (let i = 0; i < 11; i++) {
-      const angle = -Math.PI * 0.85 + (i / 10) * Math.PI * 0.7 + (rng() - 0.5) * 0.14
-      const len = 95 + rng() * 95
+    for (let i = 0; i < 9; i++) {
+      const angle = -Math.PI * 0.78 + (i / 8) * Math.PI * 0.56 + (rng() - 0.5) * 0.12
+      const len = 58 + rng() * 54
       const ex = cx + Math.cos(angle) * len
       const ey = rootY + Math.sin(angle) * len
-      const midX = cx + Math.cos(angle) * len * 0.5 + (rng() - 0.5) * 20
+      const midX = cx + Math.cos(angle) * len * 0.5 + (rng() - 0.5) * 14
       const midY = rootY + Math.sin(angle) * len * 0.5
 
-      ctx.strokeStyle = i % 2 === 0 ? '#3a2d1e' : '#4a3926'
-      ctx.lineWidth = 3.2 + rng() * 2.2
+      ctx.strokeStyle = i % 2 === 0 ? '#32271a' : '#403121'
+      ctx.lineWidth = 2.0 + rng() * 1.4
       ctx.beginPath()
-      ctx.moveTo(cx + (rng() - 0.5) * 26, rootY)
+      ctx.moveTo(cx + (rng() - 0.5) * 20, rootY)
       ctx.quadraticCurveTo(midX, midY, ex, ey)
       ctx.stroke()
     }
@@ -383,7 +383,7 @@ export class GrassSystem {
     ctx.fillRect(0, size - 48, size, 48)
     ctx.globalCompositeOperation = 'source-over'
 
-    tex.update(false)
+    tex.update(true)
     return tex
   }
 
