@@ -649,48 +649,228 @@ export class BuildingSystem {
     const offsetNode = wrapper.getChildren()[0]
     if (!(offsetNode instanceof TransformNode)) return
 
-    const deck = MeshBuilder.CreateBox(
-      'watchtowerTopLandingBridge',
-      { width: 1.48, height: 0.24, depth: 4.1 },
+    // 1. Strip the broken, overly-steep (64 deg) GLB staircase & jagged posts on the +X side
+    //    while keeping the main tower legs, sniper cabin, catwalk deck (Y=9.50), and roof intact.
+    for (const m of wrapper.getChildMeshes(false)) {
+      if (!(m instanceof Mesh)) continue
+      const positions = m.getVerticesData(VertexBuffer.PositionKind)
+      const indices = m.getIndices()
+      if (!positions || !indices) continue
+
+      const kept: number[] = []
+      for (let i = 0; i + 2 < indices.length; i += 3) {
+        const a = indices[i] ?? 0
+        const b = indices[i + 1] ?? 0
+        const c = indices[i + 2] ?? 0
+        const xa = positions[a * 3] ?? 0
+        const xb = positions[b * 3] ?? 0
+        const xc = positions[c * 3] ?? 0
+        const ya = positions[a * 3 + 1] ?? 0
+        const yb = positions[b * 3 + 1] ?? 0
+        const yc = positions[c * 3 + 1] ?? 0
+        const minX = Math.min(xa, xb, xc)
+        const minY = Math.min(ya, yb, yc)
+        const maxY = Math.max(ya, yb, yc)
+        // Old stair flight, landing & outer posts (strictly outside cabin rail at X=3.16)
+        if (minX > 3.16 && maxY < 10.62) continue
+        // Old diagonal upper handrail clipping inside X=3.08..3.16 below deck rail top
+        if (minX > 3.04 && minY < 9.5 && maxY < 10.45) continue
+        kept.push(a, b, c)
+      }
+      if (kept.length !== indices.length) {
+        m.setIndices(kept)
+      }
+    }
+
+    // 2. Rebuild a clean, sturdy, gentle switchback staircase (slope = 4.75 / 4.90 = 0.97 < 1.20)
+    //    leading straight into the watchtower's open East catwalk gap (X=3.16, Z=-0.83..+0.85, Y=9.50).
+    const deckParts: Mesh[] = []
+    const stepParts: Mesh[] = []
+    const railParts: Mesh[] = []
+
+    const addDeckBox = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
+      const b = MeshBuilder.CreateBox('wtDeck', { width: w, height: h, depth: d }, scene)
+      b.bakeTransformIntoVertices(Matrix.Translation(x, y, z))
+      this.scaleBoxUVsToWorld(b, 0.5)
+      deckParts.push(b)
+    }
+
+    const addRailBox = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      rotX = 0,
+    ): void => {
+      const b = MeshBuilder.CreateBox('wtRail', { width: w, height: h, depth: d }, scene)
+      b.bakeTransformIntoVertices(
+        rotX === 0
+          ? Matrix.Translation(x, y, z)
+          : Matrix.Compose(Vector3.One(), Quaternion.FromEulerAngles(rotX, 0, 0), new Vector3(x, y, z)),
+      )
+      railParts.push(b)
+    }
+
+    /**
+     * Builds one walkable flight with a solid sloped carriage plate (Movement walks up/down
+     * seamlessly with ZERO jumping!) plus crisp visual step treads and continuous handrails.
+     */
+    const buildFlight = (
+      centerX: number,
+      width: number,
+      zStart: number,
+      yStart: number,
+      zEnd: number,
+      yEnd: number,
+      stepCount: number,
+    ): void => {
+      const dz = zEnd - zStart
+      const dy = yEnd - yStart
+      const slopeLen = Math.hypot(dz, dy)
+      const dirSign = dz >= 0 ? 1 : -1
+      // Babylon left-handed RotationX: negative angle lifts +Z up, positive lifts -Z up
+      const pitch = -dirSign * Math.atan2(dy, Math.abs(dz))
+      const plateThick = 0.16
+      const midZ = (zStart + zEnd) * 0.5
+      const midY = (yStart + yEnd) * 0.5
+      const cosP = Math.cos(Math.atan2(dy, Math.abs(dz)))
+      const sinP = Math.sin(Math.atan2(dy, Math.abs(dz)))
+
+      // Solid slanted ramp carriage deck: top surface aligns flush with (zStart,yStart)->(zEnd,yEnd)
+      const ramp = MeshBuilder.CreateBox(
+        'wtFlightRamp',
+        { width, height: plateThick, depth: slopeLen + 0.14 },
+        scene,
+      )
+      const offsetY = -plateThick * 0.5 * cosP
+      const offsetZ = dirSign * plateThick * 0.5 * sinP
+      ramp.bakeTransformIntoVertices(
+        Matrix.Compose(
+          Vector3.One(),
+          Quaternion.FromEulerAngles(pitch, 0, 0),
+          new Vector3(centerX, midY + offsetY, midZ + offsetZ),
+        ),
+      )
+      this.scaleBoxUVsToWorld(ramp, 0.5)
+      deckParts.push(ramp)
+
+      // Crisp horizontal visual treads (non-pickable so player glides smoothly on the carriage ramp)
+      const treadDepth = Math.abs(dz) / stepCount + 0.04
+      for (let i = 1; i <= stepCount; i++) {
+        const t = i / stepCount
+        const sy = yStart + dy * t
+        const sz = zStart + dz * t - dirSign * (Math.abs(dz) / stepCount) * 0.5
+        const step = MeshBuilder.CreateBox(
+          'wtStep',
+          { width: width - 0.1, height: 0.08, depth: treadDepth },
+          scene,
+        )
+        step.bakeTransformIntoVertices(Matrix.Translation(centerX, sy - 0.04, sz))
+        this.scaleBoxUVsToWorld(step, 0.5)
+        stepParts.push(step)
+      }
+
+      // Steel stringers & continuous handrails on both sides of the flight
+      for (const sx of [centerX - width * 0.5 + 0.05, centerX + width * 0.5 - 0.05]) {
+        // Side stringer beam
+        addRailBox(0.08, 0.24, slopeLen + 0.18, sx, midY - 0.06, midZ, pitch)
+        // Top & mid handrails
+        addRailBox(0.07, 0.07, slopeLen + 0.2, sx, midY + 1.0, midZ, pitch)
+        addRailBox(0.05, 0.05, slopeLen + 0.16, sx, midY + 0.52, midZ, pitch)
+        // Vertical stanchion posts along the flight
+        for (let p = 0; p <= 4; p++) {
+          const t = p / 4
+          addRailBox(0.07, 1.06, 0.07, sx, yStart + dy * t + 0.5, zStart + dz * t)
+        }
+      }
+    }
+
+    const floorY = 0
+    const midY = 4.75
+    const topY = 9.5
+
+    // Ground entry concrete pad (buried cleanly to Y=-1.2 so zero floating gap on slopes)
+    addDeckBox(1.8, 1.24, 1.15, 5.8, -0.62, -0.35)
+
+    // Lower flight: X=5.00..6.60, Z=-0.85 (Y=0) -> Z=-5.75 (Y=4.75)
+    buildFlight(5.8, 1.6, -0.85, floorY, -5.75, midY, 19)
+
+    // Wide mid-landing: Y=4.75, X=3.20..6.60, Z=-7.40..-5.75 (open doorway at both stair mouths)
+    addDeckBox(3.4, 0.24, 1.65, 4.9, midY - 0.12, -6.575)
+    // Support pillars under mid-landing extending deep into ground (Y=-2.0)
+    for (const px of [3.32, 6.48]) {
+      for (const pz of [-7.28, -5.87]) {
+        addRailBox(0.18, midY + 2.0, 0.18, px, (midY - 2.0) * 0.5, pz)
+      }
+    }
+    // Mid-landing outer guardrails (-Z, +X, -X edges; +Z side opens onto both flights)
+    addRailBox(3.4, 0.07, 0.07, 4.9, midY + 1.0, -7.36)
+    addRailBox(3.4, 0.05, 0.05, 4.9, midY + 0.52, -7.36)
+    addRailBox(0.07, 0.07, 1.65, 6.56, midY + 1.0, -6.575)
+    addRailBox(0.05, 0.05, 1.65, 6.56, midY + 0.52, -6.575)
+    addRailBox(0.07, 0.07, 1.65, 3.24, midY + 1.0, -6.575)
+    addRailBox(0.05, 0.05, 1.65, 3.24, midY + 0.52, -6.575)
+    for (const px of [3.24, 4.9, 6.56]) {
+      addRailBox(0.08, 1.06, 0.08, px, midY + 0.52, -7.36)
+    }
+
+    // Upper flight: X=3.20..4.80, Z=-5.75 (Y=4.75) -> Z=-0.85 (Y=9.50)
+    buildFlight(4.0, 1.6, -5.75, midY, -0.85, topY, 19)
+
+    // Top entry landing flush with watchtower catwalk floor (Y=9.50) & open gap (Z=-0.83..+0.85)
+    addDeckBox(1.82, 0.24, 1.72, 3.93, topY - 0.12, 0.0)
+    // Support pillar on outer corner of top landing reaching down to ground (Y=-2.0)
+    addRailBox(0.18, topY + 2.0, 0.18, 4.72, (topY - 2.0) * 0.5, 0.72)
+    // Top landing outer guardrails (+X and +Z only; -Z stair exit & -X cabin entry stay 100% open)
+    addRailBox(0.07, 0.07, 1.72, 4.8, topY + 1.0, 0.0)
+    addRailBox(0.05, 0.05, 1.72, 4.8, topY + 0.52, 0.0)
+    addRailBox(1.72, 0.07, 0.07, 3.94, topY + 1.0, 0.82)
+    addRailBox(1.72, 0.05, 0.05, 3.94, topY + 0.52, 0.82)
+    addRailBox(0.08, 1.06, 0.08, 4.8, topY + 0.52, -0.82)
+    addRailBox(0.08, 1.06, 0.08, 4.8, topY + 0.52, 0.82)
+    addRailBox(0.08, 1.06, 0.08, 3.12, topY + 0.52, 0.82)
+
+    const mergedDeck = Mesh.MergeMeshes(deckParts, true, true)
+    if (mergedDeck) {
+      mergedDeck.name = 'watchtowerStairDeck'
+      mergedDeck.material = concreteMat
+      mergedDeck.parent = offsetNode
+      mergedDeck.isPickable = true
+      mergedDeck.checkCollisions = true
+    }
+
+    const mergedSteps = Mesh.MergeMeshes(stepParts, true, true)
+    if (mergedSteps) {
+      mergedSteps.name = 'watchtowerStairSteps'
+      mergedSteps.material = concreteMat
+      mergedSteps.parent = offsetNode
+      mergedSteps.isPickable = false
+      mergedSteps.checkCollisions = false
+    }
+
+    const mergedRails = Mesh.MergeMeshes(railParts, true, true)
+    if (mergedRails) {
+      mergedRails.name = 'watchtowerStairRails'
+      mergedRails.material = railMat
+      mergedRails.parent = offsetNode
+      mergedRails.isPickable = true
+      mergedRails.checkCollisions = true
+    }
+
+    // 3. Invisible collision blocker inside the lower steel leg cross-bracing (Y=0..2.2m)
+    //    so the player can never crouch/crawl under the 0.90m beams and get trapped.
+    const baseGuard = MeshBuilder.CreateBox(
+      'watchtowerBaseBlocker',
+      { width: 4.9, height: 2.3, depth: 4.9 },
       scene,
     )
-    deck.bakeTransformIntoVertices(Matrix.Translation(3.9, 9.38, 1.18))
-    this.scaleBoxUVsToWorld(deck, 0.5)
-    deck.material = concreteMat
-    deck.parent = offsetNode
-    deck.isPickable = true
-    deck.checkCollisions = true
-
-    const rails: Mesh[] = []
-    const addBox = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
-      const b = MeshBuilder.CreateBox('wtTopRail', { width: w, height: h, depth: d }, scene)
-      b.bakeTransformIntoVertices(Matrix.Translation(x, y, z))
-      rails.push(b)
-    }
-
-    // Outer edge (x=4.58) from deck opening (z=-0.85) past top stair (z=3.20)
-    addBox(0.08, 0.08, 4.1, 4.58, 10.58, 1.18)
-    addBox(0.08, 0.08, 4.1, 4.58, 10.05, 1.18)
-    // Far end cap (z=3.20) behind top stair exit so walking forward cannot fall off
-    addBox(1.5, 0.08, 0.08, 3.88, 10.58, 3.2)
-    addBox(1.5, 0.08, 0.08, 3.88, 10.05, 3.2)
-    // North end cap (z=-0.84) guiding cleanly into the deck entrance gap
-    addBox(1.48, 0.08, 0.08, 3.86, 10.58, -0.84)
-    addBox(1.48, 0.08, 0.08, 3.86, 10.05, -0.84)
-
-    for (const pz of [-0.84, 0.2, 1.2, 2.2, 3.2]) {
-      addBox(0.09, 1.12, 0.09, 4.58, 10.04, pz)
-    }
-    addBox(0.09, 1.12, 0.09, 3.18, 10.04, 3.2)
-
-    const merged = Mesh.MergeMeshes(rails, true, true)
-    if (merged) {
-      merged.name = 'watchtowerTopLandingRails'
-      merged.material = railMat
-      merged.parent = offsetNode
-      merged.isPickable = true
-      merged.checkCollisions = true
-    }
+    baseGuard.bakeTransformIntoVertices(Matrix.Translation(0, 1.15, 0))
+    baseGuard.parent = offsetNode
+    baseGuard.visibility = 0
+    baseGuard.isPickable = true
+    baseGuard.checkCollisions = true
   }
 
   private openGlbDoors(wrapper: TransformNode): void {
