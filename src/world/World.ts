@@ -531,6 +531,7 @@ export class World {
     this.character.dispose()
     this.skyWeather.dispose()
     this.water.dispose()
+    this.trees.dispose()
     for (const tex of this.sharedTextures) {
       tex.dispose()
     }

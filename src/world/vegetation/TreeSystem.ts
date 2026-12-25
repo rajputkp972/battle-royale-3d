@@ -1,4 +1,5 @@
 import {
+  BaseTexture,
   Color3,
   DynamicTexture,
   Material,
@@ -14,6 +15,7 @@ import {
 } from '@babylonjs/core'
 import '@babylonjs/loaders/glTF'
 import type { GraphicsQuality } from '../../core/GameConfig'
+import { BUILDING_PADS } from '../terrain/BuildingPads'
 import { getRiverCenterX } from '../terrain/TerrainSystem'
 
 interface TreePlacement {
@@ -43,23 +45,31 @@ export class TreeSystem {
   private readonly scene: Scene
   private readonly getHeightAt: (x: number, z: number) => number
   private readonly shadowDiscMesh: Mesh
+  private readonly shadowMat: StandardMaterial
+  private readonly shadowTex: DynamicTexture
   private readonly trunkColliderMesh: Mesh | null
+  private readonly treeMeshes: Mesh[] = []
+  private readonly treeMaterials: StandardMaterial[] = []
+  private readonly treeTextures: BaseTexture[] = []
   private readonly shadowTotal: number
   private readonly pineTotal: number
   private readonly heavyTotal: number
   private currentQuality: GraphicsQuality = 'medium'
+  private disposed = false
 
   constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
     this.scene = scene
     this.getHeightAt = getHeightAt
 
     const shadowTex = this.createGroundShadowTexture(scene)
+    this.shadowTex = shadowTex
     const shadowMat = new StandardMaterial('treeGroundShadowMat', scene)
     shadowMat.diffuseColor = new Color3(0.04, 0.07, 0.03)
     shadowMat.specularColor = Color3.Black()
     shadowMat.opacityTexture = shadowTex
     shadowMat.zOffset = -2
     shadowMat.freeze()
+    this.shadowMat = shadowMat
 
     this.shadowDiscMesh = MeshBuilder.CreateDisc(
       'treeContactShadow',
@@ -101,9 +111,36 @@ export class TreeSystem {
   setQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality
     const q = quality.toLowerCase()
+    const aniso = q === 'low' ? 1 : q === 'medium' ? 4 : 8
     this.shadowDiscMesh.thinInstanceCount = q === 'low' ? 0 : this.shadowTotal
+    this.shadowTex.anisotropicFilteringLevel = aniso
+    for (const tex of this.treeTextures) {
+      tex.anisotropicFilteringLevel = aniso
+    }
     if (this.trunkColliderMesh) {
       this.trunkColliderMesh.setEnabled(true)
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const m of this.treeMeshes) {
+      if (!m.isDisposed()) m.dispose()
+    }
+    this.treeMeshes.length = 0
+    for (const mat of this.treeMaterials) {
+      mat.dispose(false, false)
+    }
+    this.treeMaterials.length = 0
+    for (const tex of this.treeTextures) {
+      tex.dispose()
+    }
+    this.treeTextures.length = 0
+    if (!this.shadowDiscMesh.isDisposed()) this.shadowDiscMesh.dispose()
+    this.shadowMat.dispose(false, false)
+    this.shadowTex.dispose()
+    if (this.trunkColliderMesh && !this.trunkColliderMesh.isDisposed()) {
+      this.trunkColliderMesh.dispose()
     }
   }
 
@@ -169,46 +206,60 @@ export class TreeSystem {
 
     try {
       const parts = await this.loadNormalizedGlbParts(fileName, brightenPine)
-      if (parts.length === 0) return
+      if (this.disposed || parts.length === 0) return
 
-      const buckets: TreePlacement[][] = [[], [], [], []]
+      // Spatial bucketing improves frustum culling without changing any tree placement
+      // or counts across LOW/MEDIUM/HIGH (3x3 grid for dense species, 2x2 for sparse).
+      const use3x3 = spots.length >= 24
+      const buckets: TreePlacement[][] = use3x3
+        ? [[], [], [], [], [], [], [], [], []]
+        : [[], [], [], []]
       for (const s of spots) {
-        const idx = (s.x >= 0 ? 1 : 0) + (s.z >= 0 ? 2 : 0)
+        const idx = use3x3
+          ? (s.x < -150 ? 0 : s.x <= 150 ? 1 : 2) +
+            (s.z < -150 ? 0 : s.z <= 150 ? 1 : 2) * 3
+          : (s.x >= 0 ? 1 : 0) + (s.z >= 0 ? 2 : 0)
         buckets[idx]?.push(s)
       }
-      const activeQuads = buckets.filter((b) => b.length > 0)
+      const activeCells = buckets.filter((b) => b.length > 0)
+      const scratchScale = new Vector3()
+      const scratchRot = new Quaternion()
+      const scratchPos = new Vector3()
+      const scratchWorld = new Matrix()
+      const scratchCombined = new Matrix()
 
       for (const part of parts) {
-        const quadMeshes: Mesh[] = activeQuads.map((_, qi) => {
-          if (qi === 0) return part.mesh
-          const cloned = part.mesh.clone(`${part.mesh.name}_q${qi}`, null, true)
+        const cellMeshes: Mesh[] = activeCells.map((_, ci) => {
+          if (ci === 0) return part.mesh
+          const cloned = part.mesh.clone(`${part.mesh.name}_c${ci}`, null, true)
           cloned.isPickable = false
           cloned.alwaysSelectAsActiveMesh = false
           return cloned
         })
 
-        for (let qi = 0; qi < activeQuads.length; qi++) {
-          const qSpots = activeQuads[qi]
-          const qMesh = quadMeshes[qi]
-          if (!qSpots || !qMesh) continue
+        for (let ci = 0; ci < activeCells.length; ci++) {
+          const cSpots = activeCells[ci]
+          const cMesh = cellMeshes[ci]
+          if (!cSpots || !cMesh) continue
 
-          const buffer = new Float32Array(qSpots.length * 16)
-          for (let i = 0; i < qSpots.length; i++) {
-            const s = qSpots[i]
+          const buffer = new Float32Array(cSpots.length * 16)
+          for (let i = 0; i < cSpots.length; i++) {
+            const s = cSpots[i]
             if (!s) continue
-            const wMat = Matrix.Compose(
-              new Vector3(s.height * s.widthMul, s.height, s.height * s.widthMul),
-              Quaternion.FromEulerAngles(s.tiltX, s.rotY, s.tiltZ),
-              new Vector3(s.x, s.y - 0.35, s.z),
-            )
-            part.preTransform.multiply(wMat).copyToArray(buffer, i * 16)
+            scratchScale.set(s.height * s.widthMul, s.height, s.height * s.widthMul)
+            Quaternion.FromEulerAnglesToRef(s.tiltX, s.rotY, s.tiltZ, scratchRot)
+            scratchPos.set(s.x, s.y - 0.35, s.z)
+            Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchWorld)
+            part.preTransform.multiplyToRef(scratchWorld, scratchCombined)
+            scratchCombined.copyToArray(buffer, i * 16)
           }
 
-          qMesh.thinInstanceSetBuffer('matrix', buffer, 16, true)
-          qMesh.thinInstanceCount = qSpots.length
-          qMesh.alwaysSelectAsActiveMesh = false
-          qMesh.thinInstanceRefreshBoundingInfo(true)
-          qMesh.freezeWorldMatrix()
+          cMesh.thinInstanceSetBuffer('matrix', buffer, 16, true)
+          cMesh.thinInstanceCount = cSpots.length
+          cMesh.alwaysSelectAsActiveMesh = false
+          cMesh.thinInstanceRefreshBoundingInfo(true)
+          cMesh.freezeWorldMatrix()
+          this.treeMeshes.push(cMesh)
         }
       }
     } catch (err) {
@@ -246,6 +297,7 @@ export class TreeSystem {
               std.transparencyMode = Material.MATERIAL_ALPHATEST
               std.alphaCutOff = 0.45
               std.backFaceCulling = false
+              std.twoSidedLighting = false
             } else {
               std.transparencyMode = Material.MATERIAL_OPAQUE
               std.backFaceCulling = true
@@ -323,7 +375,24 @@ export class TreeSystem {
 
     container.addAllToScene()
 
+    // Keep only diffuse textures referenced by the converted StandardMaterials and dispose
+    // unused embedded PBR normal/metallic maps (frees MBs of VRAM on budget Android GPUs).
+    const keptTextures = new Set<BaseTexture>()
+    for (const std of convertedMats.values()) {
+      this.treeMaterials.push(std)
+      if (std.diffuseTexture && !keptTextures.has(std.diffuseTexture)) {
+        keptTextures.add(std.diffuseTexture)
+        this.treeTextures.push(std.diffuseTexture)
+      }
+    }
+    const disposedTextures = new Set<BaseTexture>()
     for (const oldPbr of convertedMats.keys()) {
+      for (const tex of oldPbr.getActiveTextures()) {
+        if (!keptTextures.has(tex) && !disposedTextures.has(tex)) {
+          disposedTextures.add(tex)
+          tex.dispose()
+        }
+      }
       oldPbr.dispose(false, false)
     }
 
@@ -403,6 +472,22 @@ export class TreeSystem {
       if (Math.abs(z) < 13 && x > -440 && x < 465) return null
       if (Math.abs(x) < 13 && z > -430 && z < 435) return null
       if (Math.abs(z - 260) < 12 && x > -350 && x < 455) return null
+
+      // Keep trees clear of all rotated building/house/hut footprints + doors
+      for (let i = 0; i < BUILDING_PADS.length; i++) {
+        const p = BUILDING_PADS[i]
+        if (!p) continue
+        const dx = x - p.x
+        const dz = z - p.z
+        const padMargin = 3.0
+        const maxR = p.hx + p.hz + padMargin
+        if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue
+        const cos = Math.cos(p.rot)
+        const sin = Math.sin(p.rot)
+        const lx = Math.abs(dx * cos - dz * sin)
+        const lz = Math.abs(dx * sin + dz * cos)
+        if (lx < p.hx + padMargin && lz < p.hz + padMargin) return null
+      }
 
       const y = this.getHeightAt(x, z)
       if (y < 1.8 || y > 44) return null
