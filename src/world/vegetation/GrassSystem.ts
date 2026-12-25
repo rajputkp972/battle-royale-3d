@@ -123,25 +123,24 @@ export class GrassSystem {
     const positions: number[] = []
     const indices: number[] = []
 
-    // 3 angled blades, each a thin quad (2 triangles).
-    const bladeHeight = 0.6
-    const bladeWidth = 0.12
+    // 3 intersecting tapered blades (wider base, pointed natural tip, gentle lean)
+    const bladeHeight = 0.68
+    const baseHalfW = 0.14
+    const tipHalfW = 0.025
     for (let b = 0; b < 3; b++) {
       const angle = (b * Math.PI) / 3
       const cos = Math.cos(angle)
       const sin = Math.sin(angle)
-      const tilt = 0.15 // slight lean
+      const tilt = (b === 1 ? -0.16 : 0.18)
 
       const baseIdx = positions.length / 3
-      // 4 corners per blade.
       const corners = [
-        [-bladeWidth / 2, 0, 0],
-        [bladeWidth / 2, 0, 0],
-        [bladeWidth / 2 + tilt, bladeHeight, 0],
-        [-bladeWidth / 2 + tilt, bladeHeight, 0],
+        [-baseHalfW, 0, 0],
+        [baseHalfW, 0, 0],
+        [tipHalfW + tilt, bladeHeight, 0],
+        [-tipHalfW + tilt, bladeHeight, 0],
       ]
       for (const c of corners) {
-        // Rotate around Y.
         positions.push(c[0] * cos - c[2] * sin, c[1], c[0] * sin + c[2] * cos)
       }
       indices.push(
@@ -161,8 +160,9 @@ export class GrassSystem {
     mesh.setIndices(indices)
 
     const material = new StandardMaterial('grassMat', this.scene)
-    material.diffuseColor = new Color3(0.28, 0.36, 0.18)
-    material.specularColor = new Color3(0.02, 0.02, 0.02)
+    material.diffuseColor = new Color3(0.38, 0.52, 0.2)
+    material.emissiveColor = new Color3(0.08, 0.12, 0.04)
+    material.specularColor = Color3.Black()
     material.backFaceCulling = false // blades visible from both sides
     material.twoSidedLighting = false
     material.freeze()
@@ -186,17 +186,25 @@ export class GrassSystem {
     const colors: number[] = []
     const indices: number[] = []
 
-    // Flat wide cluster: low dark base sphere + lighter side/tip spheres.
-    const offsets: Array<{ x: number; y: number; z: number; r: number; c: [number, number, number] }> = [
-      { x: 0, y: 0.3, z: 0, r: 0.55, c: [0.13, 0.2, 0.09] },
-      { x: 0.5, y: 0.36, z: 0.16, r: 0.44, c: [0.22, 0.33, 0.13] },
-      { x: -0.44, y: 0.4, z: 0.26, r: 0.47, c: [0.2, 0.3, 0.12] },
-      { x: 0.12, y: 0.5, z: -0.42, r: 0.42, c: [0.26, 0.38, 0.15] },
-      { x: -0.1, y: 0.56, z: 0.05, r: 0.38, c: [0.3, 0.42, 0.17] },
+    // Flat, wide, sunlit shrub cluster: warm mossy base transitioning to bright leafy crown
+    // (avoids dark/black ball silhouettes on mobile screens).
+    const offsets: Array<{
+      x: number
+      y: number
+      z: number
+      r: number
+      sy: number
+      c: [number, number, number]
+    }> = [
+      { x: 0, y: 0.24, z: 0, r: 0.62, sy: 0.62, c: [0.22, 0.38, 0.14] },
+      { x: 0.56, y: 0.28, z: 0.18, r: 0.48, sy: 0.68, c: [0.34, 0.54, 0.19] },
+      { x: -0.48, y: 0.3, z: 0.28, r: 0.5, sy: 0.66, c: [0.3, 0.49, 0.17] },
+      { x: 0.12, y: 0.36, z: -0.46, r: 0.46, sy: 0.72, c: [0.38, 0.58, 0.21] },
+      { x: -0.08, y: 0.46, z: 0.06, r: 0.44, sy: 0.7, c: [0.46, 0.68, 0.24] },
     ]
 
     for (const o of offsets) {
-      this.appendIcosphere(positions, colors, indices, o.x, o.y, o.z, o.r, 0, o.c)
+      this.appendIcosphere(positions, colors, indices, o.x, o.y, o.z, o.r, o.sy, 0, o.c)
     }
 
     const normals: number[] = []
@@ -209,7 +217,8 @@ export class GrassSystem {
 
     const material = new StandardMaterial('bushMat', this.scene)
     material.diffuseColor = new Color3(1, 1, 1) // vertex colours carry the tint
-    material.specularColor = new Color3(0.02, 0.02, 0.02)
+    material.emissiveColor = new Color3(0.09, 0.14, 0.05) // keeps shaded sides lush green, never black
+    material.specularColor = Color3.Black()
     material.backFaceCulling = true
     material.freeze()
     mesh.material = material
@@ -220,7 +229,7 @@ export class GrassSystem {
     return mesh
   }
 
-  /** Appends a low-subdivision icosphere's vertices/indices (+ flat colour) to the arrays. */
+  /** Appends a low-subdivision flattened icosphere's vertices/indices (+ flat colour) to the arrays. */
   private appendIcosphere(
     positions: number[],
     colors: number[],
@@ -229,6 +238,7 @@ export class GrassSystem {
     cy: number,
     cz: number,
     radius: number,
+    scaleY: number,
     subdivisions: number,
     tint: [number, number, number],
   ): void {
@@ -237,7 +247,7 @@ export class GrassSystem {
     const si = sphere.getIndices()!
     const baseIdx = positions.length / 3
     for (let i = 0; i < sp.length; i += 3) {
-      positions.push(sp[i] + cx, sp[i + 1] + cy, sp[i + 2] + cz)
+      positions.push(sp[i] + cx, sp[i + 1] * scaleY + cy, sp[i + 2] + cz)
       colors.push(tint[0], tint[1], tint[2], 1)
     }
     for (let i = 0; i < si.length; i++) {

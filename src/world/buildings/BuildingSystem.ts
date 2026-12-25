@@ -1,5 +1,7 @@
 import {
+  BaseTexture,
   Color3,
+  Material,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -70,9 +72,14 @@ export class BuildingSystem {
   private readonly containersMesh: Mesh
   private readonly runwayMesh: Mesh
   private readonly allTextures: Texture[] = []
+  private readonly glbTextures = new Set<BaseTexture>()
+  private readonly glbMatCache = new Map<PBRMaterial, StandardMaterial>()
+  private readonly glbWrappers: TransformNode[] = []
   private readonly wallStuccoTex: Texture
   private readonly containerTex: Texture
   private readonly asphaltTex: Texture
+  private currentQuality: GraphicsQuality = 'medium'
+  private disposed = false
 
   private readonly watchtowerSpots: WatchtowerSpot[] = [
     { x: 32, z: 32, rotY: -0.78, targetHeight: 16.37 },
@@ -269,12 +276,54 @@ export class BuildingSystem {
   }
 
   setQuality(quality: GraphicsQuality): void {
+    this.currentQuality = quality
     const q = quality.toLowerCase()
     const aniso = q === 'low' ? 1 : q === 'medium' ? 4 : 8
     for (const tex of this.allTextures) {
       tex.anisotropicFilteringLevel = aniso
     }
+    for (const tex of this.glbTextures) {
+      tex.anisotropicFilteringLevel = aniso
+    }
     this.containersMesh.setEnabled(true)
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const w of this.glbWrappers) {
+      if (!w.isDisposed()) w.dispose()
+    }
+    this.glbWrappers.length = 0
+    for (const std of this.glbMatCache.values()) {
+      std.dispose(false, false)
+    }
+    this.glbMatCache.clear()
+    for (const tex of this.glbTextures) {
+      if (!this.allTextures.includes(tex as Texture)) {
+        tex.dispose()
+      }
+    }
+    this.glbTextures.clear()
+    const meshes = [
+      this.boundaryWallsMesh,
+      this.floorsMesh,
+      this.roofsMesh,
+      this.woodMesh,
+      this.trimMesh,
+      this.stairMesh,
+      this.railMesh,
+      this.containersMesh,
+      this.runwayMesh,
+    ]
+    for (const m of meshes) {
+      const mat = m.material
+      if (!m.isDisposed()) m.dispose()
+      if (mat) mat.dispose(false, false)
+    }
+    for (const tex of this.allTextures) {
+      tex.dispose()
+    }
+    this.allTextures.length = 0
   }
 
   private async loadGlbBuildings(
@@ -337,6 +386,10 @@ export class BuildingSystem {
           { targetHeight: p.targetHeight, fixPbrMaterials: true, keepOriginY: true },
         )
         if (!wrapper) return
+        if (this.disposed) {
+          wrapper.dispose()
+          return
+        }
 
         if (p.file === 'factory.glb') {
           this.upgradeFactoryGlb(scene, wrapper, railMat)
@@ -351,6 +404,9 @@ export class BuildingSystem {
           }
         }
 
+        this.convertGlbMaterialsToFastStandard(scene, wrapper)
+        this.glbWrappers.push(wrapper)
+
         wrapper.computeWorldMatrix(true)
         for (const m of wrapper.getChildMeshes(false)) {
           if (!m.isEnabled()) continue
@@ -359,6 +415,72 @@ export class BuildingSystem {
         }
       }),
     )
+  }
+
+  /**
+   * Converts heavy GLB PBRMaterials to lightweight shared frozen StandardMaterials
+   * for much faster mobile shading (Realme C21Y), while preserving exact geometry,
+   * textures, culling, alpha modes, and collisions.
+   */
+  private convertGlbMaterialsToFastStandard(scene: Scene, wrapper: TransformNode): void {
+    const aniso =
+      this.currentQuality === 'low' ? 1 : this.currentQuality === 'medium' ? 4 : 8
+    const keptTextures = new Set<BaseTexture>(this.allTextures)
+    for (const std of this.glbMatCache.values()) {
+      if (std.diffuseTexture) keptTextures.add(std.diffuseTexture)
+    }
+
+    const oldPbrMats = new Set<PBRMaterial>()
+    for (const m of wrapper.getChildMeshes(false)) {
+      if (!(m.material instanceof PBRMaterial)) continue
+      const pbr = m.material
+      oldPbrMats.add(pbr)
+
+      let std = this.glbMatCache.get(pbr)
+      if (!std) {
+        std = new StandardMaterial(`${pbr.name}_fast`, scene)
+        const base = pbr.albedoColor ? pbr.albedoColor.clone() : Color3.White()
+        std.diffuseColor = base
+        // Subtle bounce fill keeps shadowed building sides readable without pitch-black walls
+        std.emissiveColor = new Color3(base.r * 0.14, base.g * 0.14, base.b * 0.14)
+        std.specularColor = new Color3(0.05, 0.05, 0.05)
+        std.backFaceCulling = pbr.backFaceCulling
+
+        if (pbr.albedoTexture) {
+          std.diffuseTexture = pbr.albedoTexture
+          std.diffuseTexture.anisotropicFilteringLevel = aniso
+          this.glbTextures.add(pbr.albedoTexture)
+          keptTextures.add(pbr.albedoTexture)
+        }
+
+        if (pbr.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST) {
+          std.transparencyMode = Material.MATERIAL_ALPHATEST
+          std.alphaCutOff = pbr.alphaCutOff
+          if (std.diffuseTexture) {
+            std.diffuseTexture.hasAlpha = true
+            std.useAlphaFromDiffuseTexture = true
+          }
+        } else if (pbr.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND) {
+          std.transparencyMode = Material.MATERIAL_ALPHABLEND
+          std.alpha = pbr.alpha
+        } else if (pbr.alpha < 0.99) {
+          std.alpha = pbr.alpha
+        }
+
+        std.freeze()
+        this.glbMatCache.set(pbr, std)
+      }
+      m.material = std
+    }
+
+    // Free unused extra PBR textures (normal/metallic/roughness maps) from GPU VRAM
+    for (const pbr of oldPbrMats) {
+      for (const tex of pbr.getActiveTextures()) {
+        if (!keptTextures.has(tex)) {
+          tex.dispose()
+        }
+      }
+    }
   }
 
   /** Removes the iron window cross-bar triangles (z > 4.0) in village_house.glb so windows are open. */

@@ -532,6 +532,7 @@ export class World {
     this.skyWeather.dispose()
     this.water.dispose()
     this.trees.dispose()
+    this.buildings.dispose()
     for (const tex of this.sharedTextures) {
       tex.dispose()
     }
