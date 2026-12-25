@@ -17,6 +17,7 @@ import {
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../../core/GameConfig'
 import { AssetManager } from '../../core/AssetManager'
+import { TextureCache } from '../../core/TextureCache'
 
 /** Painted-plaster colours cycled across code-built houses. */
 const HOUSE_PAINTS: readonly Color3[] = [
@@ -78,6 +79,8 @@ export class BuildingSystem {
   private readonly wallStuccoTex: Texture
   private readonly containerTex: Texture
   private readonly asphaltTex: Texture
+  private wtDeckMat: StandardMaterial | null = null
+  private wtRailMat: StandardMaterial | null = null
   private currentQuality: GraphicsQuality = 'medium'
   private disposed = false
 
@@ -93,9 +96,7 @@ export class BuildingSystem {
   constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
     this.getHeightAt = getHeightAt
 
-    const stuccoTex = new Texture('/assets/textures/wall.jpg', scene)
-    stuccoTex.wrapU = Texture.WRAP_ADDRESSMODE
-    stuccoTex.wrapV = Texture.WRAP_ADDRESSMODE
+    const stuccoTex = TextureCache.get(scene, '/assets/textures/wall.jpg', 1, 1)
     this.wallStuccoTex = stuccoTex
     this.allTextures.push(stuccoTex)
 
@@ -113,9 +114,7 @@ export class BuildingSystem {
     stairMat.specularColor = new Color3(0.04, 0.04, 0.04)
     stairMat.freeze()
 
-    const roofTex = new Texture('/assets/textures/roof.jpg', scene)
-    roofTex.wrapU = Texture.WRAP_ADDRESSMODE
-    roofTex.wrapV = Texture.WRAP_ADDRESSMODE
+    const roofTex = TextureCache.get(scene, '/assets/textures/roof.jpg', 1, 1)
     this.allTextures.push(roofTex)
     const roofMat = new StandardMaterial('buildingRoofTileMat', scene)
     roofMat.diffuseTexture = roofTex
@@ -123,9 +122,7 @@ export class BuildingSystem {
     roofMat.specularColor = new Color3(0.06, 0.06, 0.06)
     roofMat.freeze()
 
-    const woodTex = new Texture('/assets/textures/wood.jpg', scene)
-    woodTex.wrapU = Texture.WRAP_ADDRESSMODE
-    woodTex.wrapV = Texture.WRAP_ADDRESSMODE
+    const woodTex = TextureCache.get(scene, '/assets/textures/wood.jpg', 1, 1)
     this.allTextures.push(woodTex)
     const woodMat = new StandardMaterial('buildingWoodInteriorMat', scene)
     woodMat.diffuseTexture = woodTex
@@ -148,9 +145,7 @@ export class BuildingSystem {
     railMat.specularPower = 48
     railMat.freeze()
 
-    const containerTex = new Texture('/assets/textures/container.jpg', scene)
-    containerTex.wrapU = Texture.WRAP_ADDRESSMODE
-    containerTex.wrapV = Texture.WRAP_ADDRESSMODE
+    const containerTex = TextureCache.get(scene, '/assets/textures/container.jpg', 1, 1)
     this.containerTex = containerTex
     this.allTextures.push(containerTex)
     const containerMat = new StandardMaterial('shippingContainerMat', scene)
@@ -159,9 +154,7 @@ export class BuildingSystem {
     containerMat.specularColor = new Color3(0.12, 0.12, 0.12)
     containerMat.freeze()
 
-    const runwayTex = new Texture('/assets/textures/asphalt.jpg', scene)
-    runwayTex.wrapU = Texture.WRAP_ADDRESSMODE
-    runwayTex.wrapV = Texture.WRAP_ADDRESSMODE
+    const runwayTex = TextureCache.get(scene, '/assets/textures/asphalt.jpg', 1, 1)
     this.asphaltTex = runwayTex
     this.allTextures.push(runwayTex)
     const runwayMat = new StandardMaterial('airfieldRunwayMat', scene)
@@ -272,7 +265,23 @@ export class BuildingSystem {
     this.runwayMesh.isPickable = false
     this.runwayMesh.freezeWorldMatrix()
 
-    void this.loadGlbBuildings(scene, railMat, floorMat)
+    // Dedicated military olive-slate materials for rebuilt watchtower stairs (immune to brick/wall glitches)
+    const wtDeckMat = new StandardMaterial('watchtowerMilitaryDeckMat', scene)
+    wtDeckMat.diffuseColor = new Color3(0.32, 0.34, 0.3)
+    wtDeckMat.emissiveColor = new Color3(0.05, 0.055, 0.045)
+    wtDeckMat.specularColor = new Color3(0.08, 0.08, 0.08)
+    wtDeckMat.freeze()
+    this.wtDeckMat = wtDeckMat
+
+    const wtRailMat = new StandardMaterial('watchtowerMilitarySteelMat', scene)
+    wtRailMat.diffuseColor = new Color3(0.2, 0.23, 0.2)
+    wtRailMat.emissiveColor = new Color3(0.032, 0.038, 0.032)
+    wtRailMat.specularColor = new Color3(0.22, 0.24, 0.22)
+    wtRailMat.specularPower = 48
+    wtRailMat.freeze()
+    this.wtRailMat = wtRailMat
+
+    void this.loadGlbBuildings(scene, wtRailMat, wtDeckMat)
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -320,8 +329,13 @@ export class BuildingSystem {
       if (!m.isDisposed()) m.dispose()
       if (mat) mat.dispose(false, false)
     }
-    for (const tex of this.allTextures) {
-      tex.dispose()
+    if (this.wtDeckMat) {
+      this.wtDeckMat.dispose(false, false)
+      this.wtDeckMat = null
+    }
+    if (this.wtRailMat) {
+      this.wtRailMat.dispose(false, false)
+      this.wtRailMat = null
     }
     this.allTextures.length = 0
   }
@@ -649,13 +663,15 @@ export class BuildingSystem {
     const offsetNode = wrapper.getChildren()[0]
     if (!(offsetNode instanceof TransformNode)) return
 
-    // 1. Strip the broken, overly-steep (64 deg) GLB staircase & jagged posts on the +X side
-    //    while keeping the main tower legs, sniper cabin, catwalk deck (Y=9.50), and roof intact.
+    // 1. Strip the broken GLB staircase, floating mid-landing stub, jagged posts, AND the
+    //    beige sandbags ("katte", 1,120 tris at Y=9.67..9.97) blocking the narrow sniper catwalk.
     for (const m of wrapper.getChildMeshes(false)) {
       if (!(m instanceof Mesh)) continue
       const positions = m.getVerticesData(VertexBuffer.PositionKind)
+      const colors = m.getVerticesData(VertexBuffer.ColorKind)
       const indices = m.getIndices()
       if (!positions || !indices) continue
+      const colorStride = colors ? Math.round(colors.length / (positions.length / 3)) : 0
 
       const kept: number[] = []
       for (let i = 0; i + 2 < indices.length; i += 3) {
@@ -671,9 +687,18 @@ export class BuildingSystem {
         const minX = Math.min(xa, xb, xc)
         const minY = Math.min(ya, yb, yc)
         const maxY = Math.max(ya, yb, yc)
+        // Beige sandbags baked along the upper catwalk deck (RGB ~ 0.55, 0.50, 0.40)
+        if (colors && colorStride >= 3 && minY > 9.55 && maxY < 10.1) {
+          const r = colors[a * colorStride] ?? 0
+          const g = colors[a * colorStride + 1] ?? 0
+          const bl = colors[a * colorStride + 2] ?? 0
+          if (r > 0.45 && g > 0.4 && bl > 0.3) continue
+        }
+        // Old mid-landing stub protruding past main tower legs (X=2.85) below cabin deck
+        if (minX > 2.95 && maxY < 9.1) continue
         // Old stair flight, landing & outer posts (strictly outside cabin rail at X=3.16)
         if (minX > 3.16 && maxY < 10.62) continue
-        // Old diagonal upper handrail clipping inside X=3.08..3.16 below deck rail top
+        // Old diagonal upper handrail clipping inside X=3.04..3.16 below deck rail top
         if (minX > 3.04 && minY < 9.5 && maxY < 10.45) continue
         kept.push(a, b, c)
       }
@@ -791,8 +816,8 @@ export class BuildingSystem {
     const midY = 4.75
     const topY = 9.5
 
-    // Ground entry concrete pad (buried cleanly to Y=-1.2 so zero floating gap on slopes)
-    addDeckBox(1.8, 1.24, 1.15, 5.8, -0.62, -0.35)
+    // Ground entry concrete pad (buried deeply to Y=-1.6 so zero floating gap on slopes)
+    addDeckBox(2.0, 1.64, 1.35, 5.8, -0.82, -0.25)
 
     // Lower flight: X=5.00..6.60, Z=-0.85 (Y=0) -> Z=-5.75 (Y=4.75)
     buildFlight(5.8, 1.6, -0.85, floorY, -5.75, midY, 19)
@@ -820,17 +845,17 @@ export class BuildingSystem {
     buildFlight(4.0, 1.6, -5.75, midY, -0.85, topY, 19)
 
     // Top entry landing flush with watchtower catwalk floor (Y=9.50) & open gap (Z=-0.83..+0.85)
-    addDeckBox(1.82, 0.24, 1.72, 3.93, topY - 0.12, 0.0)
+    addDeckBox(1.88, 0.24, 1.74, 3.9, topY - 0.12, 0.0)
     // Support pillar on outer corner of top landing reaching down to ground (Y=-2.0)
     addRailBox(0.18, topY + 2.0, 0.18, 4.72, (topY - 2.0) * 0.5, 0.72)
     // Top landing outer guardrails (+X and +Z only; -Z stair exit & -X cabin entry stay 100% open)
-    addRailBox(0.07, 0.07, 1.72, 4.8, topY + 1.0, 0.0)
-    addRailBox(0.05, 0.05, 1.72, 4.8, topY + 0.52, 0.0)
-    addRailBox(1.72, 0.07, 0.07, 3.94, topY + 1.0, 0.82)
-    addRailBox(1.72, 0.05, 0.05, 3.94, topY + 0.52, 0.82)
-    addRailBox(0.08, 1.06, 0.08, 4.8, topY + 0.52, -0.82)
-    addRailBox(0.08, 1.06, 0.08, 4.8, topY + 0.52, 0.82)
-    addRailBox(0.08, 1.06, 0.08, 3.12, topY + 0.52, 0.82)
+    addRailBox(0.07, 0.07, 1.76, 4.8, topY + 1.0, 0.0)
+    addRailBox(0.05, 0.05, 1.76, 4.8, topY + 0.52, 0.0)
+    addRailBox(1.74, 0.07, 0.07, 3.94, topY + 1.0, 0.86)
+    addRailBox(1.74, 0.05, 0.05, 3.94, topY + 0.52, 0.86)
+    addRailBox(0.08, 1.06, 0.08, 4.8, topY + 0.52, -0.84)
+    addRailBox(0.08, 1.06, 0.08, 4.8, topY + 0.52, 0.86)
+    addRailBox(0.08, 1.06, 0.08, 3.12, topY + 0.52, 0.86)
 
     const mergedDeck = Mesh.MergeMeshes(deckParts, true, true)
     if (mergedDeck) {

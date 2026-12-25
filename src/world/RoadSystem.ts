@@ -11,6 +11,7 @@ import {
   VertexData,
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../core/GameConfig'
+import { TextureCache } from '../core/TextureCache'
 import { getRiverCenterX } from './terrain/TerrainSystem'
 
 interface BridgeSpec {
@@ -21,16 +22,18 @@ interface BridgeSpec {
 
 export class RoadSystem {
   private readonly getHeightAt: (x: number, z: number) => number
+  private readonly roadMesh: Mesh
+  private readonly bridgeDeckMesh: Mesh
   private readonly bridgeRailMesh: Mesh
   private readonly roadTex: Texture
+  private readonly bridgeWallTex: Texture
+  private readonly materials: StandardMaterial[] = []
   private readonly bridges: BridgeSpec[]
 
   constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
     this.getHeightAt = getHeightAt
 
-    this.roadTex = new Texture('/assets/textures/asphalt.jpg', scene)
-    this.roadTex.wrapU = Texture.WRAP_ADDRESSMODE
-    this.roadTex.wrapV = Texture.WRAP_ADDRESSMODE
+    this.roadTex = TextureCache.get(scene, '/assets/textures/asphalt.jpg', 1, 1)
 
     const roadMat = new StandardMaterial('islandAsphaltMat', scene)
     roadMat.diffuseTexture = this.roadTex
@@ -40,17 +43,17 @@ export class RoadSystem {
     roadMat.backFaceCulling = false
     roadMat.zOffset = -4
     roadMat.freeze()
+    this.materials.push(roadMat)
 
-    const bridgeWallTex = new Texture('/assets/textures/wall.jpg', scene)
-    bridgeWallTex.uScale = 3
-    bridgeWallTex.vScale = 3
+    this.bridgeWallTex = TextureCache.get(scene, '/assets/textures/wall.jpg', 3, 3)
 
     const concreteMat = new StandardMaterial('bridgeConcreteMat', scene)
-    concreteMat.diffuseTexture = bridgeWallTex
+    concreteMat.diffuseTexture = this.bridgeWallTex
     concreteMat.diffuseColor = new Color3(0.76, 0.75, 0.72)
     concreteMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
     concreteMat.specularColor = new Color3(0.06, 0.06, 0.06)
     concreteMat.freeze()
+    this.materials.push(concreteMat)
 
     const steelMat = new StandardMaterial('bridgeSteelMat', scene)
     steelMat.diffuseColor = new Color3(0.28, 0.31, 0.34)
@@ -58,22 +61,34 @@ export class RoadSystem {
     steelMat.specularColor = new Color3(0.3, 0.32, 0.34)
     steelMat.specularPower = 64
     steelMat.freeze()
+    this.materials.push(steelMat)
 
     this.bridges = [this.computeBridgeSpec(0), this.computeBridgeSpec(260)]
 
-    const roadMesh = this.buildRoadNetwork(scene)
-    roadMesh.material = roadMat
-    roadMesh.isPickable = true
-    roadMesh.freezeWorldMatrix()
+    this.roadMesh = this.buildRoadNetwork(scene)
+    this.roadMesh.material = roadMat
+    this.roadMesh.isPickable = true
+    this.roadMesh.freezeWorldMatrix()
 
     const builtBridges = this.buildTwinBridges(scene, concreteMat, steelMat)
+    this.bridgeDeckMesh = builtBridges.deck
     this.bridgeRailMesh = builtBridges.rails
   }
 
   setQuality(quality: GraphicsQuality): void {
-    const q = quality.toLowerCase()
-    this.roadTex.anisotropicFilteringLevel = q === 'low' ? 1 : q === 'medium' ? 4 : 8
-    this.bridgeRailMesh.setEnabled(true)
+    const aniso = quality === 'low' ? 1 : quality === 'medium' ? 4 : 8
+    this.roadTex.anisotropicFilteringLevel = aniso
+    this.bridgeWallTex.anisotropicFilteringLevel = aniso
+  }
+
+  dispose(): void {
+    if (!this.roadMesh.isDisposed()) this.roadMesh.dispose()
+    if (!this.bridgeDeckMesh.isDisposed()) this.bridgeDeckMesh.dispose()
+    if (!this.bridgeRailMesh.isDisposed()) this.bridgeRailMesh.dispose()
+    for (const mat of this.materials) {
+      mat.dispose(false, false)
+    }
+    this.materials.length = 0
   }
 
   private computeBridgeSpec(z: number): BridgeSpec {

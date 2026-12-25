@@ -17,6 +17,7 @@ import {
 } from '@babylonjs/core'
 import type { GraphicsQuality } from '../core/GameConfig'
 import { AssetManager } from '../core/AssetManager'
+import { TextureCache } from '../core/TextureCache'
 import { getRiverCenterX } from './terrain/TerrainSystem'
 
 export class EnvironmentProps {
@@ -27,6 +28,7 @@ export class EnvironmentProps {
   private readonly glbRockMat: StandardMaterial
   private readonly materials: StandardMaterial[] = []
   private readonly textures: Texture[] = []
+  private readonly ownedTextures: Texture[] = []
   private readonly glbWrappers: TransformNode[] = []
   private disposed = false
 
@@ -35,6 +37,7 @@ export class EnvironmentProps {
 
     const rockTex = this.createGraniteRockTexture(scene)
     this.textures.push(rockTex)
+    this.ownedTextures.push(rockTex)
     const rockMat = this.trackMaterial(new StandardMaterial('islandRockMat', scene))
     rockMat.diffuseTexture = rockTex
     // Weathered natural granite-stone tone matching warm earthy terrain
@@ -56,9 +59,7 @@ export class EnvironmentProps {
     this.glbRockMat.backFaceCulling = false
     this.glbRockMat.freeze()
 
-    const sandbagTex = this.trackTexture(new Texture('/assets/textures/sand.jpg', scene))
-    sandbagTex.uScale = 2
-    sandbagTex.vScale = 1
+    const sandbagTex = this.trackTexture(TextureCache.get(scene, '/assets/textures/sand.jpg', 2, 1))
     const sandbagMat = this.trackMaterial(new StandardMaterial('militarySandbagMat', scene))
     sandbagMat.diffuseTexture = sandbagTex
     sandbagMat.diffuseColor = new Color3(0.86, 0.79, 0.64)
@@ -67,7 +68,7 @@ export class EnvironmentProps {
     sandbagMat.backFaceCulling = true
     sandbagMat.freeze()
 
-    const barrelTex = this.trackTexture(new Texture('/assets/textures/container.jpg', scene))
+    const barrelTex = this.trackTexture(TextureCache.get(scene, '/assets/textures/container.jpg', 1, 1))
     const barrelMat = this.trackMaterial(new StandardMaterial('steelBarrelMat', scene))
     barrelMat.diffuseTexture = barrelTex
     barrelMat.diffuseColor = new Color3(0.84, 0.35, 0.27)
@@ -129,9 +130,10 @@ export class EnvironmentProps {
     }
     this.materials.length = 0
 
-    for (const tex of this.textures) {
+    for (const tex of this.ownedTextures) {
       tex.dispose()
     }
+    this.ownedTextures.length = 0
     this.textures.length = 0
   }
 

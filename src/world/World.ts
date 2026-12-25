@@ -27,6 +27,7 @@ import { EnvironmentProps } from './EnvironmentProps'
 import { SkyWeatherSystem } from './SkyWeatherSystem'
 import type { GraphicsQuality } from '../core/GameConfig'
 import { GraphicsPresets } from '../core/GameConfig'
+import { TextureCache } from '../core/TextureCache'
 
 export class World {
   readonly scene: Scene
@@ -45,8 +46,6 @@ export class World {
   private readonly characterAnim: CharacterAnimation
   private readonly movePad: MovePad
   private readonly movement: Movement
-  private readonly sharedTextures: Texture[] = []
-  private readonly sharedTextureMap = new Map<string, Texture>()
   private readonly structureMeshes: Mesh[] = []
   private readonly structureMaterials: StandardMaterial[] = []
   private loopObserver: Observer<Scene> | null = null
@@ -112,10 +111,7 @@ export class World {
 
   applyGraphicsQuality(quality: GraphicsQuality): void {
     const preset = GraphicsPresets[quality]
-    const aniso = quality === 'low' ? 1 : quality === 'medium' ? 4 : 8
-    for (const tex of this.sharedTextures) {
-      tex.anisotropicFilteringLevel = aniso
-    }
+    TextureCache.setQuality(this.scene, quality)
     this.lighting.setShadowsEnabled(preset.shadowsEnabled)
     this.lighting.setQuality(quality)
     this.grass.setQuality(quality)
@@ -594,17 +590,7 @@ export class World {
   }
 
   private getOrCreateTexture(texUrl: string, uvRepeat: number): Texture {
-    const key = `${texUrl}|${uvRepeat}`
-    const cached = this.sharedTextureMap.get(key)
-    if (cached) return cached
-    const tex = new Texture(texUrl, this.scene)
-    tex.uScale = uvRepeat
-    tex.vScale = uvRepeat
-    tex.wrapU = Texture.WRAP_ADDRESSMODE
-    tex.wrapV = Texture.WRAP_ADDRESSMODE
-    this.sharedTextureMap.set(key, tex)
-    this.sharedTextures.push(tex)
-    return tex
+    return TextureCache.get(this.scene, texUrl, uvRepeat, uvRepeat)
   }
 
   private sharedTexturedMaterial(
@@ -638,6 +624,7 @@ export class World {
     this.character.dispose()
     this.skyWeather.dispose()
     this.water.dispose()
+    this.roads.dispose()
     this.grass.dispose()
     this.trees.dispose()
     this.buildings.dispose()
@@ -652,10 +639,6 @@ export class World {
       mat.dispose(false, false)
     }
     this.structureMaterials.length = 0
-    for (const tex of this.sharedTextures) {
-      tex.dispose()
-    }
-    this.sharedTextures.length = 0
-    this.sharedTextureMap.clear()
+    TextureCache.dispose(this.scene)
   }
 }
