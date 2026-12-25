@@ -1,4 +1,5 @@
 import {
+  BaseTexture,
   Color3,
   Matrix,
   Mesh,
@@ -8,6 +9,7 @@ import {
   Scene,
   StandardMaterial,
   Texture,
+  TransformNode,
   Vector3,
   VertexBuffer,
 } from '@babylonjs/core'
@@ -20,36 +22,55 @@ export class EnvironmentProps {
   private readonly rocksMesh: Mesh
   private readonly sandbagsMesh: Mesh
   private readonly barrelsMesh: Mesh
+  private readonly glbRockMat: StandardMaterial
+  private readonly materials: StandardMaterial[] = []
+  private readonly textures: Texture[] = []
+  private readonly glbWrappers: TransformNode[] = []
+  private disposed = false
 
   constructor(scene: Scene, getHeightAt: (x: number, z: number) => number) {
     this.getHeightAt = getHeightAt
 
-    const rockTex = new Texture('/assets/textures/soil.jpg', scene)
+    const rockTex = this.trackTexture(new Texture('/assets/textures/soil.jpg', scene))
     rockTex.uScale = 2
     rockTex.vScale = 2
-    const rockMat = new StandardMaterial('islandRockMat', scene)
+    const rockMat = this.trackMaterial(new StandardMaterial('islandRockMat', scene))
     rockMat.diffuseTexture = rockTex
     // Clean natural grey-brown stone tone (no green tint)
     rockMat.diffuseColor = new Color3(0.62, 0.6, 0.58)
     rockMat.emissiveColor = new Color3(0.11, 0.105, 0.1)
     rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
-    rockMat.backFaceCulling = false
+    rockMat.backFaceCulling = true // closed organic boulders
     rockMat.freeze()
 
-    const sandbagTex = new Texture('/assets/textures/sand.jpg', scene)
+    // Shared StandardMaterial for GLB boulders so they match procedural rocks
+    // and avoid PBR shader cost across 12 large cover rocks.
+    this.glbRockMat = this.trackMaterial(new StandardMaterial('glbRockStoneMat', scene))
+    this.glbRockMat.diffuseTexture = rockTex
+    this.glbRockMat.diffuseColor = new Color3(0.6, 0.58, 0.55)
+    this.glbRockMat.emissiveColor = new Color3(0.1, 0.095, 0.09)
+    this.glbRockMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    this.glbRockMat.backFaceCulling = false
+    this.glbRockMat.freeze()
+
+    const sandbagTex = this.trackTexture(new Texture('/assets/textures/sand.jpg', scene))
     sandbagTex.uScale = 2
     sandbagTex.vScale = 1
-    const sandbagMat = new StandardMaterial('militarySandbagMat', scene)
+    const sandbagMat = this.trackMaterial(new StandardMaterial('militarySandbagMat', scene))
     sandbagMat.diffuseTexture = sandbagTex
-    sandbagMat.diffuseColor = new Color3(0.88, 0.82, 0.68)
-    sandbagMat.specularColor = new Color3(0.05, 0.05, 0.05)
+    sandbagMat.diffuseColor = new Color3(0.86, 0.79, 0.64)
+    sandbagMat.emissiveColor = new Color3(0.08, 0.072, 0.056)
+    sandbagMat.specularColor = new Color3(0.04, 0.04, 0.04)
+    sandbagMat.backFaceCulling = true
     sandbagMat.freeze()
 
-    const barrelTex = new Texture('/assets/textures/container.jpg', scene)
-    const barrelMat = new StandardMaterial('steelBarrelMat', scene)
+    const barrelTex = this.trackTexture(new Texture('/assets/textures/container.jpg', scene))
+    const barrelMat = this.trackMaterial(new StandardMaterial('steelBarrelMat', scene))
     barrelMat.diffuseTexture = barrelTex
-    barrelMat.diffuseColor = new Color3(0.85, 0.36, 0.28)
-    barrelMat.specularColor = new Color3(0.18, 0.18, 0.18)
+    barrelMat.diffuseColor = new Color3(0.84, 0.35, 0.27)
+    barrelMat.emissiveColor = new Color3(0.08, 0.032, 0.025)
+    barrelMat.specularColor = new Color3(0.16, 0.16, 0.16)
+    barrelMat.backFaceCulling = true
     barrelMat.freeze()
 
     this.rocksMesh = this.buildIslandRocks(scene)
@@ -61,12 +82,14 @@ export class EnvironmentProps {
 
     const props = this.buildSmallTacticalObjects(scene)
     this.sandbagsMesh = props.sandbags
+    this.sandbagsMesh.name = 'tacticalSandbags'
     this.sandbagsMesh.material = sandbagMat
     this.sandbagsMesh.isPickable = true
     this.sandbagsMesh.checkCollisions = true
     this.sandbagsMesh.freezeWorldMatrix()
 
     this.barrelsMesh = props.barrels
+    this.barrelsMesh.name = 'tacticalBarrels'
     this.barrelsMesh.material = barrelMat
     this.barrelsMesh.isPickable = true
     this.barrelsMesh.checkCollisions = true
@@ -75,13 +98,55 @@ export class EnvironmentProps {
     void this.loadGlbProps(scene)
   }
 
-  setQuality(_quality: GraphicsQuality): void {
-    this.barrelsMesh.setEnabled(true)
+  /**
+   * Rocks, sandbags, barrels, and GLB props are identical on LOW/MEDIUM/HIGH so
+   * cover and collisions never change — only texture filtering scales with quality.
+   */
+  setQuality(quality: GraphicsQuality): void {
+    const aniso = quality === 'low' ? 1 : quality === 'medium' ? 4 : 8
+    for (const tex of this.textures) {
+      tex.anisotropicFilteringLevel = aniso
+    }
+  }
+
+  /** Releases all GPU meshes, materials, textures, and spawned GLB wrappers. */
+  dispose(): void {
+    this.disposed = true
+    for (const wrapper of this.glbWrappers) {
+      if (!wrapper.isDisposed()) wrapper.dispose(false, false)
+    }
+    this.glbWrappers.length = 0
+
+    if (!this.rocksMesh.isDisposed()) this.rocksMesh.dispose()
+    if (!this.sandbagsMesh.isDisposed()) this.sandbagsMesh.dispose()
+    if (!this.barrelsMesh.isDisposed()) this.barrelsMesh.dispose()
+
+    for (const mat of this.materials) {
+      mat.dispose(false, false)
+    }
+    this.materials.length = 0
+
+    for (const tex of this.textures) {
+      tex.dispose()
+    }
+    this.textures.length = 0
+  }
+
+  private trackTexture(tex: Texture): Texture {
+    this.textures.push(tex)
+    return tex
+  }
+
+  private trackMaterial(mat: StandardMaterial): StandardMaterial {
+    this.materials.push(mat)
+    return mat
   }
 
   private async loadGlbProps(scene: Scene): Promise<void> {
     const assets = AssetManager.forScene(scene)
     const folder = '/assets/environment/'
+    const replacedRockTextures = new Set<BaseTexture>()
+    const ownTextures = new Set<BaseTexture>(this.textures)
 
     const placements: Array<{
       file: string
@@ -91,7 +156,7 @@ export class EnvironmentProps {
       targetHeight: number
       foliage?: boolean
     }> = [
-      // Large Cover Boulders (rock_1.glb) - recolored to natural stone grey
+      // Large Cover Boulders (rock_1.glb) - shared natural stone material
       { file: 'rock_1.glb', x: 38, z: -26, rotY: 0.4, targetHeight: 5.5 },
       { file: 'rock_1.glb', x: -42, z: -20, rotY: 1.8, targetHeight: 7.5 },
       { file: 'rock_1.glb', x: 242, z: 22, rotY: 0.9, targetHeight: 6.5 },
@@ -99,7 +164,7 @@ export class EnvironmentProps {
       { file: 'rock_1.glb', x: 368, z: 48, rotY: 1.1, targetHeight: 5.2 },
       { file: 'rock_1.glb', x: -24, z: 356, rotY: 3.0, targetHeight: 7.0 },
 
-      // Cover Rocks (rock_2.glb) - recolored to natural stone grey
+      // Cover Rocks (rock_2.glb) - shared natural stone material
       { file: 'rock_2.glb', x: -34, z: 36, rotY: 0.7, targetHeight: 5.0 },
       { file: 'rock_2.glb', x: 46, z: 34, rotY: 2.1, targetHeight: 6.5 },
       { file: 'rock_2.glb', x: 242, z: -22, rotY: 1.4, targetHeight: 5.5 },
@@ -151,43 +216,70 @@ export class EnvironmentProps {
           },
         )
 
+        if (!wrapper) return
+        if (this.disposed) {
+          wrapper.dispose(false, false)
+          return
+        }
+        this.glbWrappers.push(wrapper)
+
         // Plants are not solid: the player walks through them
-        if (wrapper && p.foliage) {
+        if (p.foliage) {
           for (const m of wrapper.getChildMeshes(false)) {
             m.isPickable = false
             m.checkCollisions = false
+            if (m.material && !m.material.isFrozen) {
+              m.material.freeze()
+            }
           }
         }
 
-        if (wrapper && p.file.startsWith('rock_')) {
-          // Replace green moss tint with clean grey-brown stone & enable solid collisions
+        if (p.file.startsWith('rock_')) {
+          // Swap embedded PBR/moss material to shared frozen stone StandardMaterial
           for (const m of wrapper.getChildMeshes(false)) {
             m.name = `glbRock_${m.name}`
             m.isPickable = true
             m.checkCollisions = true
-            if (m.material) {
-              m.material.backFaceCulling = false
-              if (m.material instanceof StandardMaterial) {
-                m.material.diffuseTexture = null
-                m.material.diffuseColor = new Color3(0.56, 0.53, 0.49)
-                m.material.emissiveColor = new Color3(0.09, 0.085, 0.08)
-                m.material.specularColor = new Color3(0.08, 0.08, 0.08)
-              } else if (m.material instanceof PBRMaterial) {
-                m.material.albedoTexture = null
-                m.material.albedoColor = new Color3(0.56, 0.53, 0.49)
+            const oldMat = m.material
+            if (oldMat && oldMat !== this.glbRockMat) {
+              if (oldMat instanceof PBRMaterial) {
+                for (const t of [
+                  oldMat.albedoTexture,
+                  oldMat.bumpTexture,
+                  oldMat.metallicTexture,
+                  oldMat.ambientTexture,
+                  oldMat.emissiveTexture,
+                ]) {
+                  if (t && !ownTextures.has(t)) replacedRockTextures.add(t)
+                }
+              } else if (oldMat instanceof StandardMaterial) {
+                for (const t of [
+                  oldMat.diffuseTexture,
+                  oldMat.bumpTexture,
+                  oldMat.specularTexture,
+                  oldMat.ambientTexture,
+                  oldMat.emissiveTexture,
+                ]) {
+                  if (t && !ownTextures.has(t)) replacedRockTextures.add(t)
+                }
               }
+              m.material = this.glbRockMat
             }
           }
         }
-        if (wrapper) {
-          wrapper.computeWorldMatrix(true)
-          for (const m of wrapper.getChildMeshes(false)) {
-            m.computeWorldMatrix(true)
-            m.freezeWorldMatrix()
-          }
+
+        wrapper.computeWorldMatrix(true)
+        for (const m of wrapper.getChildMeshes(false)) {
+          m.computeWorldMatrix(true)
+          m.freezeWorldMatrix()
         }
       }),
     )
+
+    // Safe to dispose unused embedded rock textures now that every instance uses glbRockMat
+    for (const tex of replacedRockTextures) {
+      tex.dispose()
+    }
   }
 
   private createOrganicBoulder(scene: Scene, seed: number): Mesh {
@@ -216,6 +308,35 @@ export class EnvironmentProps {
     return rock
   }
 
+  /**
+   * Low-poly rounded sandbag pillow template keeping exact 1.1 × 0.42 × 0.58 cover size
+   * while looking organic instead of sharp cardboard bricks.
+   */
+  private createSandbagTemplate(scene: Scene): Mesh {
+    const bag = MeshBuilder.CreateSphere(
+      'sandbagTemplate',
+      { diameterX: 1.12, diameterY: 0.44, diameterZ: 0.6, segments: 5 },
+      scene,
+    )
+    const positions = bag.getVerticesData(VertexBuffer.PositionKind)
+    if (positions) {
+      for (let i = 0; i < positions.length; i += 3) {
+        const vx = positions[i] ?? 0
+        const vy = positions[i + 1] ?? 0
+        const vz = positions[i + 2] ?? 0
+        // Slightly square off ends and flatten underside so bags stack firmly
+        const flatY = vy < -0.08 ? -0.21 + (vy + 0.08) * 0.25 : vy
+        const bulge = 1 + (1 - Math.min(1, Math.abs(vx) / 0.56)) * 0.06
+        positions[i] = vx
+        positions[i + 1] = flatY
+        positions[i + 2] = vz * bulge
+      }
+      bag.setVerticesData(VertexBuffer.PositionKind, positions)
+      bag.createNormals(false)
+    }
+    return bag
+  }
+
   private buildIslandRocks(scene: Scene): Mesh {
     const templates = [
       this.createOrganicBoulder(scene, 11),
@@ -224,6 +345,11 @@ export class EnvironmentProps {
     ]
 
     const rockParts: Mesh[] = []
+    const scratchScale = new Vector3()
+    const scratchPos = new Vector3()
+    const scratchRot = new Quaternion()
+    const scratchMatrix = new Matrix()
+
     let s = 771239
     const rand = (): number => {
       s = (s * 1664525 + 1013904223) >>> 0
@@ -265,13 +391,11 @@ export class EnvironmentProps {
           const sz = 4.2 + rand() * 2.0
 
           const mainRock = tmpl.clone(`squadRockMain_${placed}`)
-          mainRock.bakeTransformIntoVertices(
-            Matrix.Compose(
-              new Vector3(sx, sy, sz),
-              Quaternion.FromEulerAngles(rand() * 0.16, rotY, rand() * 0.16),
-              new Vector3(x, y + sy * 0.1 - 0.8, z),
-            ),
-          )
+          scratchScale.set(sx, sy, sz)
+          Quaternion.FromEulerAnglesToRef(rand() * 0.16, rotY, rand() * 0.16, scratchRot)
+          scratchPos.set(x, y + sy * 0.1 - 0.8, z)
+          Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchMatrix)
+          mainRock.bakeTransformIntoVertices(scratchMatrix)
           rockParts.push(mainRock)
 
           const sideTmpl = templates[(placed + 1) % templates.length] ?? tmpl
@@ -280,13 +404,11 @@ export class EnvironmentProps {
           const sideY = this.getHeightAt(x + ox, z + oz)
           const sideSy = 3.0 + rand() * 1.3
           const sideRock = sideTmpl.clone(`squadRockSide_${placed}`)
-          sideRock.bakeTransformIntoVertices(
-            Matrix.Compose(
-              new Vector3(4.0 + rand() * 1.6, sideSy, 3.4 + rand() * 1.4),
-              Quaternion.FromEulerAngles(rand() * 0.18, rotY + 0.75, rand() * 0.18),
-              new Vector3(x + ox, sideY + sideSy * 0.1 - 0.65, z + oz),
-            ),
-          )
+          scratchScale.set(4.0 + rand() * 1.6, sideSy, 3.4 + rand() * 1.4)
+          Quaternion.FromEulerAnglesToRef(rand() * 0.18, rotY + 0.75, rand() * 0.18, scratchRot)
+          scratchPos.set(x + ox, sideY + sideSy * 0.1 - 0.65, z + oz)
+          Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchMatrix)
+          sideRock.bakeTransformIntoVertices(scratchMatrix)
           rockParts.push(sideRock)
         } else {
           // Large solo/duo cover boulder (5-8m wide, 2.2-3.4m tall)
@@ -296,13 +418,11 @@ export class EnvironmentProps {
           const sz = baseScale * (0.95 + rand() * 0.45)
 
           const clone = tmpl.clone(`islandRock_${placed}`)
-          clone.bakeTransformIntoVertices(
-            Matrix.Compose(
-              new Vector3(sx, sy, sz),
-              Quaternion.FromEulerAngles(rand() * 0.22, rotY, rand() * 0.22),
-              new Vector3(x, y + sy * 0.12 - 0.5, z),
-            ),
-          )
+          scratchScale.set(sx, sy, sz)
+          Quaternion.FromEulerAnglesToRef(rand() * 0.22, rotY, rand() * 0.22, scratchRot)
+          scratchPos.set(x, y + sy * 0.12 - 0.5, z)
+          Matrix.ComposeToRef(scratchScale, scratchRot, scratchPos, scratchMatrix)
+          clone.bakeTransformIntoVertices(scratchMatrix)
           rockParts.push(clone)
         }
 
@@ -319,34 +439,33 @@ export class EnvironmentProps {
   }
 
   private buildSmallTacticalObjects(scene: Scene): { sandbags: Mesh; barrels: Mesh } {
+    const sandbagTemplate = this.createSandbagTemplate(scene)
     const sandbagParts: Mesh[] = []
     const barrelParts: Mesh[] = []
+
+    const oneScale = Vector3.One()
+    const scratchPos = new Vector3()
+    const scratchRot = new Quaternion()
+    const scratchMatrix = new Matrix()
 
     const addSandbagWall = (cx: number, cz: number, rotY: number): void => {
       const gy = this.getHeightAt(cx, cz)
       const cos = Math.cos(rotY)
       const sin = Math.sin(rotY)
+      Quaternion.FromEulerAnglesToRef(0, rotY, 0, scratchRot)
 
       for (let row = 0; row < 2; row++) {
         const count = row === 0 ? 3 : 2
         for (let i = 0; i < count; i++) {
           const lx = (i - (count - 1) * 0.5) * 1.15
-          const ly = 0.22 + row * 0.4
+          const ly = 0.2 + row * 0.38
           const wx = cx + lx * cos
           const wz = cz - lx * sin
 
-          const bag = MeshBuilder.CreateBox(
-            'sandbag',
-            { width: 1.1, height: 0.42, depth: 0.58 },
-            scene,
-          )
-          bag.bakeTransformIntoVertices(
-            Matrix.Compose(
-              Vector3.One(),
-              Quaternion.FromEulerAngles(0, rotY, 0),
-              new Vector3(wx, gy + ly, wz),
-            ),
-          )
+          const bag = sandbagTemplate.clone(`sandbag_${row}_${i}`)
+          scratchPos.set(wx, gy + ly, wz)
+          Matrix.ComposeToRef(oneScale, scratchRot, scratchPos, scratchMatrix)
+          bag.bakeTransformIntoVertices(scratchMatrix)
           sandbagParts.push(bag)
         }
       }
@@ -390,6 +509,8 @@ export class EnvironmentProps {
     for (const spot of coverSpots) {
       addSandbagWall(spot.x, spot.z, spot.rot)
     }
+
+    sandbagTemplate.dispose()
 
     const barrelSpots: Array<{ x: number; z: number }> = [
       { x: -20, z: -18 },

@@ -637,8 +637,10 @@ export class World {
     this.character.dispose()
     this.skyWeather.dispose()
     this.water.dispose()
+    this.grass.dispose()
     this.trees.dispose()
     this.buildings.dispose()
+    this.props.dispose()
     this.terrain.dispose()
     for (const m of this.structureMeshes) {
       if (!m.isDisposed()) m.dispose()
