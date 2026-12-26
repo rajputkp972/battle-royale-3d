@@ -219,6 +219,7 @@ export class World {
     merged.name = name
     merged.material = material
     merged.isPickable = pickable
+    merged.checkCollisions = pickable
     merged.receiveShadows = receiveShadows
     merged.computeWorldMatrix(true)
     merged.refreshBoundingInfo(true)

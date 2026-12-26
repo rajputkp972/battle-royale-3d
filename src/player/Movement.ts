@@ -4,6 +4,7 @@ import { CharacterAnimation, CharacterAnimState } from './Animation'
 import { MovePad } from './MovePad'
 import { Camera } from './Camera'
 import { Health } from './Health'
+import { RIVER_WATER_Y } from '../world/water/WaterSystem'
 
 export type PlayerStance = 'stand' | 'crouch' | 'prone'
 
@@ -65,6 +66,8 @@ export class Movement {
   private readonly gravity = -20
   private readonly jumpSpeed = 7.4
   private readonly mapLimit = 600
+  /** Keeps players within the walkable island and coastal shallows (stops falling off the ocean cliff). */
+  private readonly maxIslandRadius = 528
   private readonly maxStepUp = 0.85
   private readonly maxGroundStepUp = 0.6
   private readonly maxSnapDown = 0.55
@@ -83,6 +86,11 @@ export class Movement {
   private readonly wallRay = new Ray(new Vector3(), new Vector3(0, 0, 1), 1)
   private readonly ceilingRay = new Ray(new Vector3(), new Vector3(0, 1, 0), 1)
   private readonly stepRay = new Ray(new Vector3(), new Vector3(0, -1, 0), 1)
+
+  // Last horizontal blocking wall normal (used for smooth tangent sliding on rotated walls/rocks)
+  private lastWallNormalX = 0
+  private lastWallNormalZ = 0
+  private hasWallNormal = false
 
   // Stuck protection: last position that was free, and how long the player has been blocked
   private readonly lastSafe = new Vector3()
@@ -127,6 +135,8 @@ export class Movement {
     this.movePad = movePad
     this.camera = camera
     this.getHeightAt = getHeightAt
+    this.lastSafe.copyFrom(this.character.position)
+    this.hasSafe = true
   }
 
   getStance(): PlayerStance {
@@ -164,7 +174,7 @@ export class Movement {
           this.stance = 'stand'
           this.movePad.setStanceHighlight(this.stance)
         }
-      } else {
+      } else if (this.isGrounded) {
         this.stance = 'prone'
         this.movePad.setStanceHighlight(this.stance)
         this.movePad.setSprint(false)
@@ -228,6 +238,11 @@ export class Movement {
       } else {
         targetSpeed = 1.4 + (analogMag / 0.62) * 1.8 // 1.4..3.2 m/s walk
         targetState = 'walk'
+      }
+
+      // Subtle wading drag when standing/running inside the waist-deep river (bridges remain 100% speed)
+      if (this.isGrounded && this.character.position.y < RIVER_WATER_Y - 0.35) {
+        targetSpeed *= 0.84
       }
 
       this.lastDirX = moveX / moveLen
@@ -303,7 +318,8 @@ export class Movement {
         }
         this.airborneTime = 0
         if (this.fallPeakY !== null) {
-          const fallDistance = this.fallPeakY - supportY
+          const waterDepth = Math.max(0, RIVER_WATER_Y - supportY)
+          const fallDistance = Math.max(0, this.fallPeakY - supportY - waterDepth * 0.65)
           if (fallDistance > 0.5) this.health.applyFallDamage(fallDistance)
           this.fallPeakY = null
         }
@@ -334,19 +350,22 @@ export class Movement {
       }
     }
 
-    // Sample terrain slope pitch when prone so belly/chest/feet conform to hills cleanly
+    // Sample terrain slope pitch when prone on terrain; level smoothly on elevated floors/bridges
     let targetGroundPitch = 0
     if (this.stance === 'prone' && this.isGrounded) {
-      const yaw = this.character.rotationY
-      const fx = Math.sin(yaw)
-      const fz = Math.cos(yaw)
-      const sampleDist = 0.65
       const p = this.character.position
-      const frontY = this.getHeightAt(p.x + fx * sampleDist, p.z + fz * sampleDist)
-      const backY = this.getHeightAt(p.x - fx * sampleDist, p.z - fz * sampleDist)
-      // Positive rotation.x tilts head downward (+Z -> -Y), so uphill (+frontY) needs negative pitch
-      targetGroundPitch = Math.atan2(backY - frontY, sampleDist * 2)
-      targetGroundPitch = Math.max(-0.42, Math.min(0.42, targetGroundPitch))
+      const groundHere = this.getHeightAt(p.x, p.z)
+      if (Math.abs(p.y - groundHere) < 0.6) {
+        const yaw = this.character.rotationY
+        const fx = Math.sin(yaw)
+        const fz = Math.cos(yaw)
+        const sampleDist = 0.65
+        const frontY = this.getHeightAt(p.x + fx * sampleDist, p.z + fz * sampleDist)
+        const backY = this.getHeightAt(p.x - fx * sampleDist, p.z - fz * sampleDist)
+        // Positive rotation.x tilts head downward (+Z -> -Y), so uphill (+frontY) needs negative pitch
+        targetGroundPitch = Math.atan2(backY - frontY, sampleDist * 2)
+        targetGroundPitch = Math.max(-0.42, Math.min(0.42, targetGroundPitch))
+      }
     }
     this.groundPitch += (targetGroundPitch - this.groundPitch) * (1 - Math.exp(-10 * dt))
 
@@ -366,21 +385,46 @@ export class Movement {
 
     for (let s = 0; s < subSteps; s++) {
       let stepMoved = false
+      this.hasWallNormal = false
       if (!this.isBlockedAhead(dirX, dirZ, subDist, subReach)) {
         this.applyStep(dirX, dirZ, subDist)
         stepMoved = true
       } else {
-        const xFirst = Math.abs(dirX) >= Math.abs(dirZ)
-        for (let pass = 0; pass < 2; pass++) {
-          const useX = xFirst ? pass === 0 : pass === 1
-          const comp = useX ? dirX : dirZ
-          if (Math.abs(comp) < 0.25) continue
-          const sx = useX ? Math.sign(comp) : 0
-          const sz = useX ? 0 : Math.sign(comp)
-          if (!this.isBlockedAhead(sx, sz, subDist, subReach)) {
-            this.applyStep(useX ? dirX : 0, useX ? 0 : dirZ, subDist)
-            stepMoved = true
-            break
+        // 1. Slide smoothly along the blocking wall's true tangent (crucial for rotated towers/rocks/trunks)
+        if (this.hasWallNormal) {
+          const nx = this.lastWallNormalX
+          const nz = this.lastWallNormalZ
+          const dot = dirX * nx + dirZ * nz
+          if (dot < 0) {
+            const tx = dirX - dot * nx
+            const tz = dirZ - dot * nz
+            const tLen = Math.hypot(tx, tz)
+            if (tLen > 0.18) {
+              const utx = tx / tLen
+              const utz = tz / tLen
+              const slideDist = subDist * Math.min(1, tLen)
+              if (!this.isBlockedAhead(utx, utz, slideDist, slideDist + this.reachPadding)) {
+                this.applyStep(utx, utz, slideDist)
+                stepMoved = true
+              }
+            }
+          }
+        }
+        // 2. Axis-aligned slide fallback for sharp corners
+        if (!stepMoved) {
+          const xFirst = Math.abs(dirX) >= Math.abs(dirZ)
+          for (let pass = 0; pass < 2; pass++) {
+            const useX = xFirst ? pass === 0 : pass === 1
+            const comp = useX ? dirX : dirZ
+            if (Math.abs(comp) < 0.25) continue
+            const sx = useX ? Math.sign(comp) : 0
+            const sz = useX ? 0 : Math.sign(comp)
+            const axisDist = subDist * Math.abs(comp)
+            if (!this.isBlockedAhead(sx, sz, axisDist, axisDist + this.reachPadding)) {
+              this.applyStep(sx, sz, axisDist)
+              stepMoved = true
+              break
+            }
           }
         }
       }
@@ -401,8 +445,16 @@ export class Movement {
 
   private applyStep(dirX: number, dirZ: number, stepDist: number): void {
     const p = this.character.position
-    p.x = Math.max(-this.mapLimit, Math.min(this.mapLimit, p.x + dirX * stepDist))
-    p.z = Math.max(-this.mapLimit, Math.min(this.mapLimit, p.z + dirZ * stepDist))
+    let nx = Math.max(-this.mapLimit, Math.min(this.mapLimit, p.x + dirX * stepDist))
+    let nz = Math.max(-this.mapLimit, Math.min(this.mapLimit, p.z + dirZ * stepDist))
+    const distSq = nx * nx + nz * nz
+    if (distSq > this.maxIslandRadius * this.maxIslandRadius) {
+      const scale = this.maxIslandRadius / Math.sqrt(distSq)
+      nx *= scale
+      nz *= scale
+    }
+    p.x = nx
+    p.z = nz
   }
 
   private getSupportHeight(x: number, z: number, currentY: number): number {
@@ -411,19 +463,33 @@ export class Movement {
     const reach = this.isGrounded ? this.maxGroundStepUp : this.maxStepUp
     const headNeeded = STANCE_HEAD_HEIGHT[this.stance]
     let startY = Math.max(currentY, terrainY) + reach
+    const minY = Math.max(terrainY - 0.5, currentY - 4.5)
 
-    // A surface without standing room is skipped and we look below it
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Skip steep edges (e.g., parapet side faces) or surfaces without standing room and look below them
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const rayLen = startY - minY
+      if (rayLen <= 0.05) break
       this.supportRay.origin.set(x, startY, z)
-      this.supportRay.length = this.maxStepUp + 4.5
+      this.supportRay.length = rayLen
       const hit = this.scene.pickWithRay(this.supportRay, this.groundPredicate)
       if (!hit || !hit.hit || !hit.pickedPoint) break
 
       const y = hit.pickedPoint.y
       if (y <= terrainY) break
-      const isRock = hit.pickedMesh ? this.getMeshFlags(hit.pickedMesh).isRock : false
+      const mesh = hit.pickedMesh
+      const isRock = mesh ? this.getMeshFlags(mesh).isRock : false
       const normal = hit.getNormal(true)
-      if (!isRock && normal && normal.y <= 0.45) break
+      if (
+        normal &&
+        mesh?.material?.backFaceCulling === false &&
+        Vector3.Dot(this.supportRay.direction, normal) > 0
+      ) {
+        normal.scaleInPlace(-1)
+      }
+      if (!isRock && normal && normal.y <= 0.45) {
+        startY = y - 0.05
+        continue
+      }
       if (!isRock && y > currentY + 0.05 && !this.hasHeadroom(x, y, z, headNeeded)) {
         startY = y - 0.05
         continue
@@ -711,8 +777,18 @@ export class Movement {
         normal.scaleInPlace(-1)
       }
       if (normal.y >= this.walkableNormalY) return false
+      this.recordWallNormal(normal)
     }
     return true
+  }
+
+  private recordWallNormal(normal: Vector3): void {
+    const len = Math.hypot(normal.x, normal.z)
+    if (len > 0.15) {
+      this.lastWallNormalX = normal.x / len
+      this.lastWallNormalZ = normal.z / len
+      this.hasWallNormal = true
+    }
   }
 
   /**
@@ -777,13 +853,22 @@ export class Movement {
     // steeper than maxSlope) must still count as walls, so only a face whose normal
     // truly points up past maxSlope can be dismissed here.
     const normal = hit.getNormal(true)
-    if (normal && normal.y >= this.walkableNormalY) return false
+    if (normal) {
+      if (
+        hit.pickedMesh?.material?.backFaceCulling === false &&
+        Vector3.Dot(this.wallRay.direction, normal) > 0
+      ) {
+        normal.scaleInPlace(-1)
+      }
+      if (normal.y >= this.walkableNormalY) return false
+    }
 
     // Never bypass steep boulder sides with step-up logic (keeps boulder collision solid)
     const isRock = hit.pickedMesh ? this.getMeshFlags(hit.pickedMesh).isRock : false
     if (allowLowStep && !isRock && this.isLowStep(hit.pickedPoint, dx, dz)) {
       return false
     }
+    if (normal) this.recordWallNormal(normal)
     return true
   }
 

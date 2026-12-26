@@ -68,6 +68,7 @@ export class RoadSystem {
     this.roadMesh = this.buildRoadNetwork(scene)
     this.roadMesh.material = roadMat
     this.roadMesh.isPickable = true
+    this.roadMesh.checkCollisions = true
     this.roadMesh.computeWorldMatrix(true)
     this.roadMesh.refreshBoundingInfo(true)
     this.roadMesh.freezeWorldMatrix()
