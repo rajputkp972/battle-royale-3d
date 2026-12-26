@@ -79,7 +79,7 @@ export class Camera {
       scene,
     )
     this.camera.minZ = 0.14
-    this.camera.maxZ = 1800
+    this.camera.maxZ = 1550
     this.camera.lowerRadiusLimit = this.minCollisionRadius
     this.camera.upperRadiusLimit = 7.5
     this.camera.lowerBetaLimit = 0.38

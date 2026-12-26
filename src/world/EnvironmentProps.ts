@@ -99,6 +99,13 @@ export class EnvironmentProps {
     this.barrelsMesh.checkCollisions = true
     this.barrelsMesh.freezeWorldMatrix()
 
+    for (const staticMesh of [this.rocksMesh, this.sandbagsMesh, this.barrelsMesh]) {
+      staticMesh.computeWorldMatrix(true)
+      staticMesh.refreshBoundingInfo(true)
+      staticMesh.doNotSyncBoundingInfo = true
+      staticMesh.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
+    }
+
     void this.loadGlbProps(scene)
   }
 

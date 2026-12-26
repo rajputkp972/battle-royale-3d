@@ -265,6 +265,23 @@ export class BuildingSystem {
     this.runwayMesh.isPickable = false
     this.runwayMesh.freezeWorldMatrix()
 
+    for (const staticMesh of [
+      this.boundaryWallsMesh,
+      this.floorsMesh,
+      this.roofsMesh,
+      this.woodMesh,
+      this.trimMesh,
+      this.stairMesh,
+      this.railMesh,
+      this.containersMesh,
+      this.runwayMesh,
+    ]) {
+      staticMesh.computeWorldMatrix(true)
+      staticMesh.refreshBoundingInfo(true)
+      staticMesh.doNotSyncBoundingInfo = true
+      staticMesh.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
+    }
+
     // Tactical Military Watchtowers built directly in code (5 merged draw calls across all 6 towers,
     // ~85% fewer triangles than watchtower-new.glb, solid cover walls, zero sky gaps, zero trapped rails).
     this.buildTacticalWatchtowers(scene)
@@ -404,7 +421,10 @@ export class BuildingSystem {
         for (const m of wrapper.getChildMeshes(false)) {
           if (!m.isEnabled()) continue
           m.computeWorldMatrix(true)
+          m.refreshBoundingInfo({})
           m.freezeWorldMatrix()
+          m.doNotSyncBoundingInfo = true
+          m.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
         }
       }),
     )
@@ -639,35 +659,43 @@ export class BuildingSystem {
    *  - Thick pitched gable roof with ridge cap & closed gable walls (zero sky gaps/stripes).
    */
   private buildTacticalWatchtowers(scene: Scene): void {
+    // Reuse shared cached textures (0 extra downloads, 0 extra VRAM) with crisp military-base contrast
+    // so the blue SWAT character stands out sharply against every surface.
+    const roofTex = TextureCache.get(scene, '/assets/textures/roof.jpg', 1, 1)
+
     const concreteMat = new StandardMaterial('wtConcreteMat', scene)
-    concreteMat.diffuseColor = new Color3(0.46, 0.45, 0.42)
-    concreteMat.emissiveColor = new Color3(0.06, 0.058, 0.055)
-    concreteMat.specularColor = new Color3(0.05, 0.05, 0.05)
+    concreteMat.diffuseTexture = this.wallStuccoTex
+    concreteMat.diffuseColor = new Color3(0.84, 0.81, 0.74)
+    concreteMat.emissiveColor = new Color3(0.08, 0.076, 0.07)
+    concreteMat.specularColor = new Color3(0.04, 0.04, 0.04)
     concreteMat.freeze()
 
     const stepMat = new StandardMaterial('wtStepMat', scene)
-    stepMat.diffuseColor = new Color3(0.36, 0.37, 0.34)
-    stepMat.emissiveColor = new Color3(0.045, 0.048, 0.042)
-    stepMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    stepMat.diffuseTexture = this.wallStuccoTex
+    stepMat.diffuseColor = new Color3(0.64, 0.62, 0.56)
+    stepMat.emissiveColor = new Color3(0.06, 0.058, 0.052)
+    stepMat.specularColor = new Color3(0.05, 0.05, 0.05)
     stepMat.freeze()
 
     const steelMat = new StandardMaterial('wtSteelFrameMat', scene)
-    steelMat.diffuseColor = new Color3(0.2, 0.23, 0.21)
-    steelMat.emissiveColor = new Color3(0.032, 0.036, 0.033)
-    steelMat.specularColor = new Color3(0.22, 0.24, 0.22)
-    steelMat.specularPower = 40
+    steelMat.diffuseColor = new Color3(0.24, 0.27, 0.26)
+    steelMat.emissiveColor = new Color3(0.036, 0.04, 0.038)
+    steelMat.specularColor = new Color3(0.26, 0.28, 0.26)
+    steelMat.specularPower = 36
     steelMat.freeze()
 
     const armorMat = new StandardMaterial('wtArmorWallMat', scene)
-    armorMat.diffuseColor = new Color3(0.31, 0.35, 0.27)
-    armorMat.emissiveColor = new Color3(0.048, 0.054, 0.042)
-    armorMat.specularColor = new Color3(0.06, 0.06, 0.06)
+    armorMat.diffuseTexture = this.wallStuccoTex
+    armorMat.diffuseColor = new Color3(0.72, 0.74, 0.58) // warm military khaki-olive (high contrast vs blue SWAT)
+    armorMat.emissiveColor = new Color3(0.072, 0.074, 0.058)
+    armorMat.specularColor = new Color3(0.05, 0.05, 0.05)
     armorMat.freeze()
 
     const roofMat = new StandardMaterial('wtRoofMetalMat', scene)
-    roofMat.diffuseColor = new Color3(0.27, 0.23, 0.19)
-    roofMat.emissiveColor = new Color3(0.042, 0.036, 0.03)
-    roofMat.specularColor = new Color3(0.14, 0.13, 0.12)
+    roofMat.diffuseTexture = roofTex
+    roofMat.diffuseColor = new Color3(0.72, 0.56, 0.46) // weathered military rust-slate
+    roofMat.emissiveColor = new Color3(0.065, 0.05, 0.042)
+    roofMat.specularColor = new Color3(0.12, 0.11, 0.1)
     roofMat.specularPower = 24
     roofMat.freeze()
 
@@ -714,18 +742,10 @@ export class BuildingSystem {
         10, 11, 12, 10, 12, 13,
         14, 15, 16, 14, 16, 17,
       ]
-      const uvs = [
-        // Front face (3 verts)
-        0, 0, 1, 0, 0.5, 1,
-        // Back face (3 verts)
-        0, 0, 1, 0, 0.5, 1,
-        // Left slope (4 verts)
-        0, 0, 1, 0, 1, 1, 0, 1,
-        // Right slope (4 verts)
-        0, 0, 1, 0, 1, 1, 0, 1,
-        // Bottom face (4 verts)
-        0, 0, 1, 0, 1, 1, 0, 1,
-      ]
+      const uvs: number[] = []
+      for (let i = 0; i < positions.length; i += 3) {
+        uvs.push((positions[i] ?? 0) * 0.45, (positions[i + 1] ?? 0) * 0.45)
+      }
       const normals: number[] = []
       VertexData.ComputeNormals(positions, indices, normals)
       const vd = new VertexData()
@@ -770,6 +790,7 @@ export class BuildingSystem {
                 new Vector3(x, y, z),
               )
         b.bakeTransformIntoVertices(local.multiply(worldMat))
+        this.scaleBoxUVsToWorld(b, 0.45)
         list.push(b)
       }
 
@@ -789,7 +810,10 @@ export class BuildingSystem {
         if (len < 0.05) return
         const mid = p1.add(p2).scale(0.5)
         const b = MeshBuilder.CreateBox('wtBrace', { width: thick, height: thick, depth: len }, scene)
-        const q = Quaternion.FromLookDirectionLH(dir.normalize(), Vector3.Up())
+        const nd = dir.scale(1 / len)
+        const yaw = Math.atan2(nd.x, nd.z)
+        const pitch = -Math.asin(Math.max(-1, Math.min(1, nd.y)))
+        const q = Quaternion.RotationYawPitchRoll(yaw, pitch, 0)
         b.bakeTransformIntoVertices(Matrix.Compose(Vector3.One(), q, mid).multiply(worldMat))
         steelParts.push(b)
       }
@@ -988,14 +1012,15 @@ export class BuildingSystem {
           addBox(stepParts, width - 0.12, 0.08, treadD, centerX, sy - 0.04, sz)
         }
 
-        // Steel side stringers & continuous handrails
-        for (const sx of [centerX - width * 0.5 + 0.05, centerX + width * 0.5 - 0.05]) {
-          addBox(steelParts, 0.08, 0.24, sLen + 0.2, sx, midFlightY - 0.06, midZ, pitch)
-          addBox(steelParts, 0.07, 0.07, sLen + 0.18, sx, midFlightY + 1.0, midZ, pitch)
-          addBox(steelParts, 0.05, 0.05, sLen + 0.14, sx, midFlightY + 0.52, midZ, pitch)
+        // Steel side stringers, SOLID armored guard panels (stops sprinting pass-through 100%)
+        // and sturdy top coping handrails on both sides of the flight.
+        for (const sx of [centerX - width * 0.5 + 0.06, centerX + width * 0.5 - 0.06]) {
+          addBox(steelParts, 0.1, 0.24, sLen + 0.2, sx, midFlightY - 0.06, midZ, pitch)
+          addBox(armorParts, 0.12, 0.94, sLen + 0.16, sx, midFlightY + 0.51, midZ, pitch)
+          addBox(steelParts, 0.15, 0.08, sLen + 0.22, sx, midFlightY + 1.01, midZ, pitch)
           for (let p = 0; p <= 4; p++) {
             const pt = p / 4
-            addBox(steelParts, 0.07, 1.06, 0.07, sx, yStart + dy * pt + 0.5, zStart + dz * pt)
+            addBox(steelParts, 0.14, 1.08, 0.14, sx, yStart + dy * pt + 0.5, zStart + dz * pt)
           }
         }
       }
@@ -1015,15 +1040,15 @@ export class BuildingSystem {
           addBox(steelParts, 0.2, midY + 3.0, 0.2, px, (midY - 3.0) * 0.5, pz)
         }
       }
-      // Mid-landing outer guardrails (-Z, +X, -X; +Z opens cleanly onto both flights!)
-      addBox(steelParts, 3.6, 0.07, 0.07, 4.95, midY + 1.0, -7.21)
-      addBox(steelParts, 3.6, 0.05, 0.05, 4.95, midY + 0.52, -7.21)
-      addBox(steelParts, 0.07, 0.07, 1.8, 6.71, midY + 1.0, -6.35)
-      addBox(steelParts, 0.05, 0.05, 1.8, 6.71, midY + 0.52, -6.35)
-      addBox(steelParts, 0.07, 0.07, 1.8, 3.19, midY + 1.0, -6.35)
-      addBox(steelParts, 0.05, 0.05, 1.8, 3.19, midY + 0.52, -6.35)
-      for (const px of [3.19, 4.95, 6.71]) {
-        addBox(steelParts, 0.08, 1.06, 0.08, px, midY + 0.52, -7.21)
+      // Mid-landing SOLID outer guard panels (-Z, +X, -X; +Z opens cleanly onto both flights!)
+      addBox(armorParts, 3.6, 0.96, 0.14, 4.95, midY + 0.48, -7.19)
+      addBox(steelParts, 3.68, 0.08, 0.18, 4.95, midY + 1.0, -7.19)
+      addBox(armorParts, 0.14, 0.96, 1.8, 6.69, midY + 0.48, -6.35)
+      addBox(steelParts, 0.18, 0.08, 1.88, 6.69, midY + 1.0, -6.35)
+      addBox(armorParts, 0.14, 0.96, 1.8, 3.21, midY + 0.48, -6.35)
+      addBox(steelParts, 0.18, 0.08, 1.88, 3.21, midY + 1.0, -6.35)
+      for (const px of [3.21, 4.95, 6.69]) {
+        addBox(steelParts, 0.16, 1.08, 0.16, px, midY + 0.52, -7.19)
       }
 
       // Upper flight: X = 3.20..4.90, Z = -5.45 (Y=4.40) -> Z = -0.25 (Y=8.80)
@@ -1033,13 +1058,13 @@ export class BuildingSystem {
       addBox(concreteParts, 1.82, 0.28, 1.9, 4.02, deckY - 0.14, 0.69)
       // Outer deep support pillar under top landing
       addBox(steelParts, 0.2, deckY + 3.0, 0.2, 4.78, (deckY - 3.0) * 0.5, 1.48)
-      // Guardrails ONLY on outer +X and +Z edges (-Z stair exit & -X cabin entry stay 100% OPEN!)
-      addBox(steelParts, 0.07, 0.07, 1.88, 4.89, deckY + 1.0, 0.69)
-      addBox(steelParts, 0.05, 0.05, 1.88, 4.89, deckY + 0.52, 0.69)
-      addBox(steelParts, 1.74, 0.07, 0.07, 4.02, deckY + 1.0, 1.6)
-      addBox(steelParts, 1.74, 0.05, 0.05, 4.02, deckY + 0.52, 1.6)
-      addBox(steelParts, 0.08, 1.06, 0.08, 4.89, deckY + 0.52, -0.22)
-      addBox(steelParts, 0.08, 1.06, 0.08, 4.89, deckY + 0.52, 1.6)
+      // SOLID outer guard panels ONLY on +X and +Z edges (-Z stair exit & -X cabin entry stay 100% OPEN!)
+      addBox(armorParts, 0.14, 0.96, 1.88, 4.87, deckY + 0.48, 0.69)
+      addBox(steelParts, 0.18, 0.08, 1.92, 4.87, deckY + 1.0, 0.69)
+      addBox(armorParts, 1.76, 0.96, 0.14, 4.02, deckY + 0.48, 1.58)
+      addBox(steelParts, 1.82, 0.08, 0.18, 4.02, deckY + 1.0, 1.58)
+      addBox(steelParts, 0.16, 1.08, 0.16, 4.87, deckY + 0.52, -0.22)
+      addBox(steelParts, 0.16, 1.08, 0.16, 4.87, deckY + 0.52, 1.58)
     }
 
     const finalize = (
@@ -1056,7 +1081,11 @@ export class BuildingSystem {
       merged.isPickable = pickable
       merged.checkCollisions = pickable
       merged.receiveShadows = true
+      merged.computeWorldMatrix(true)
+      merged.refreshBoundingInfo(true)
       merged.freezeWorldMatrix()
+      merged.doNotSyncBoundingInfo = true
+      merged.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
       this.wtMeshes.push(merged)
     }
 

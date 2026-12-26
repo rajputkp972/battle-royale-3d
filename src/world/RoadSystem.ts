@@ -68,7 +68,11 @@ export class RoadSystem {
     this.roadMesh = this.buildRoadNetwork(scene)
     this.roadMesh.material = roadMat
     this.roadMesh.isPickable = true
+    this.roadMesh.computeWorldMatrix(true)
+    this.roadMesh.refreshBoundingInfo(true)
     this.roadMesh.freezeWorldMatrix()
+    this.roadMesh.doNotSyncBoundingInfo = true
+    this.roadMesh.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
 
     const builtBridges = this.buildTwinBridges(scene, concreteMat, steelMat)
     this.bridgeDeckMesh = builtBridges.deck
@@ -427,13 +431,21 @@ export class RoadSystem {
     mergedDeck.material = concreteMat
     mergedDeck.isPickable = true
     mergedDeck.checkCollisions = true
+    mergedDeck.computeWorldMatrix(true)
+    mergedDeck.refreshBoundingInfo(true)
     mergedDeck.freezeWorldMatrix()
+    mergedDeck.doNotSyncBoundingInfo = true
+    mergedDeck.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
 
     const mergedRails = Mesh.MergeMeshes(railParts, true, true) ?? (railParts[0] as Mesh)
     mergedRails.material = steelMat
     mergedRails.isPickable = true
     mergedRails.checkCollisions = true
+    mergedRails.computeWorldMatrix(true)
+    mergedRails.refreshBoundingInfo(true)
     mergedRails.freezeWorldMatrix()
+    mergedRails.doNotSyncBoundingInfo = true
+    mergedRails.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
 
     return { deck: mergedDeck, rails: mergedRails }
   }

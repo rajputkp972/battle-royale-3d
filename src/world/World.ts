@@ -155,6 +155,7 @@ export class World {
     const concreteParts: Mesh[] = []
     const trimParts: Mesh[] = []
     const towerWoodParts: Mesh[] = []
+    const towerStepParts: Mesh[] = []
     const towerSteelParts: Mesh[] = []
     const barrierParts: Mesh[] = []
     const crateWoodParts: Mesh[] = []
@@ -171,9 +172,9 @@ export class World {
       'towerMat',
       '/assets/textures/wood.jpg',
       1,
-      new Color3(0.88, 0.83, 0.76),
+      new Color3(0.88, 0.82, 0.74),
     )
-    const railMat = this.sharedFlatMaterial('towerSteelRailMat', new Color3(0.24, 0.26, 0.29))
+    const railMat = this.sharedFlatMaterial('towerSteelRailMat', new Color3(0.24, 0.27, 0.29))
     const barrierMat = this.sharedTexturedMaterial(
       'barrierMat',
       '/assets/textures/wall.jpg',
@@ -190,13 +191,14 @@ export class World {
 
     this.createBunker(new Vector3(-26, 0, -22), concreteParts, trimParts, crateWoodParts, crateTrimParts)
     this.createBunker(new Vector3(28, 0, 24), concreteParts, trimParts, crateWoodParts, crateTrimParts)
-    this.createWatchtower(new Vector3(-28, 0, 26), towerWoodParts, towerSteelParts)
+    this.createWatchtower(new Vector3(-28, 0, 26), towerWoodParts, towerStepParts, towerSteelParts)
     this.createCoverBarriers(barrierParts)
     this.createCrates(crateWoodParts, crateTrimParts)
 
     this.finalizeMergedMesh('bunkersConcrete', concreteParts, concreteMat, true, true, true)
     this.finalizeMergedMesh('bunkersTrim', trimParts, trimMat, true, false, false)
     this.finalizeMergedMesh('watchtowerWood', towerWoodParts, towerMat, true, true, true)
+    this.finalizeMergedMesh('watchtowerWoodSteps', towerStepParts, towerMat, false, true, false)
     this.finalizeMergedMesh('watchtowerSteel', towerSteelParts, railMat, true, false, false)
     this.finalizeMergedMesh('coverBarriers', barrierParts, barrierMat, true, true, true)
     this.finalizeMergedMesh('cratesWood', crateWoodParts, crateMat, true, true, true)
@@ -218,7 +220,11 @@ export class World {
     merged.material = material
     merged.isPickable = pickable
     merged.receiveShadows = receiveShadows
+    merged.computeWorldMatrix(true)
+    merged.refreshBoundingInfo(true)
     merged.freezeWorldMatrix()
+    merged.doNotSyncBoundingInfo = true
+    merged.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
     if (castShadow) {
       this.registerShadowCaster(merged)
     }
@@ -306,123 +312,242 @@ export class World {
     }
   }
 
-  private createWatchtower(origin: Vector3, woodParts: Mesh[], steelParts: Mesh[]): void {
-    const footprint = 6
-    const platformHeight = 7
-    const pillarSize = 0.5
+  private createWatchtower(
+    origin: Vector3,
+    woodParts: Mesh[],
+    stepParts: Mesh[],
+    steelParts: Mesh[],
+  ): void {
+    const half = 3.0
+    const deckY = 6.6
     const groundY = this.terrain.getHeightAt(origin.x, origin.z)
 
-    const offsets = [
-      { x: -footprint / 2, z: -footprint / 2 },
-      { x: footprint / 2, z: -footprint / 2 },
-      { x: -footprint / 2, z: footprint / 2 },
-      { x: footprint / 2, z: footprint / 2 },
-    ]
-    for (const o of offsets) {
-      woodParts.push(
-        this.bakedWorldUvBox(
-          'towerPillar',
-          pillarSize,
-          platformHeight + 0.4,
-          pillarSize,
-          origin.x + o.x,
-          groundY + (platformHeight - 0.4) * 0.5,
-          origin.z + o.z,
-        ),
-      )
+    const addDiag = (
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      thick: number,
+      target: Mesh[],
+    ): void => {
+      const p1 = new Vector3(x1, y1, z1)
+      const p2 = new Vector3(x2, y2, z2)
+      const dir = p2.subtract(p1)
+      const len = dir.length()
+      if (len < 0.05) return
+      const mid = p1.add(p2).scale(0.5)
+      const nd = dir.scale(1 / len)
+      const yaw = Math.atan2(nd.x, nd.z)
+      const pitch = -Math.asin(Math.max(-1, Math.min(1, nd.y)))
+      const q = Quaternion.RotationYawPitchRoll(yaw, pitch, 0)
+      const b = MeshBuilder.CreateBox('woodTowerBrace', { width: thick, height: thick, depth: len }, this.scene)
+      this.applyBoxWorldUvs(b, thick, thick, len, 0.5)
+      b.bakeTransformIntoVertices(Matrix.Compose(Vector3.One(), q, mid))
+      target.push(b)
     }
 
+    // 1. Deep timber legs (buried 2.4m underground) + sturdy footings
+    for (const sx of [-half, half]) {
+      for (const sz of [-half, half]) {
+        woodParts.push(
+          this.bakedWorldUvBox('towerLeg', 0.44, deckY + 2.2, 0.44, origin.x + sx, groundY + (deckY - 2.6) * 0.5, origin.z + sz),
+        )
+        steelParts.push(
+          this.bakedBox('towerFooting', 0.86, 2.2, 0.86, origin.x + sx, groundY - 0.95, origin.z + sz),
+        )
+      }
+    }
+
+    // Horizontal girders at mid (Y=3.2m) & deck bottom (Y=6.24m) + upper-tier X-bracing (open ground underneath)
+    for (const gyLevel of [3.2, deckY - 0.36]) {
+      woodParts.push(
+        this.bakedWorldUvBox('towerGirdN', 5.56, 0.28, 0.26, origin.x, groundY + gyLevel, origin.z - half),
+        this.bakedWorldUvBox('towerGirdS', 5.56, 0.28, 0.26, origin.x, groundY + gyLevel, origin.z + half),
+        this.bakedWorldUvBox('towerGirdW', 0.26, 0.28, 5.56, origin.x - half, groundY + gyLevel, origin.z),
+        this.bakedWorldUvBox('towerGirdE', 0.26, 0.28, 5.56, origin.x + half, groundY + gyLevel, origin.z),
+      )
+    }
+    for (const sz of [-half, half]) {
+      addDiag(origin.x - 2.8, groundY + 3.34, origin.z + sz, origin.x + 2.8, groundY + deckY - 0.5, origin.z + sz, 0.16, woodParts)
+      addDiag(origin.x + 2.8, groundY + 3.34, origin.z + sz, origin.x - 2.8, groundY + deckY - 0.5, origin.z + sz, 0.16, woodParts)
+    }
+    for (const sx of [-half, half]) {
+      addDiag(origin.x + sx, groundY + 3.34, origin.z - 2.8, origin.x + sx, groundY + deckY - 0.5, origin.z + 2.8, 0.16, woodParts)
+      addDiag(origin.x + sx, groundY + 3.34, origin.z + 2.8, origin.x + sx, groundY + deckY - 0.5, origin.z - 2.8, 0.16, woodParts)
+    }
+
+    // 2. Main sniper platform (6.5m x 6.5m, top flush at groundY + deckY)
     woodParts.push(
-      this.bakedWorldUvBox(
-        'towerPlatform',
-        footprint + pillarSize,
-        0.4,
-        footprint + pillarSize,
-        origin.x,
-        groundY + platformHeight,
-        origin.z,
-      ),
+      this.bakedWorldUvBox('towerPlatform', 6.5, 0.36, 6.5, origin.x, groundY + deckY - 0.18, origin.z),
     )
 
-    // Leave a 1.8m stair entry opening on the -Z courtyard side (x = -0.9..+0.9) so stairs
-    // stay clear of the HQ south compound wall at z = 38, and guard all other sides.
-    const railH = 1.02
-    const sideSegW = (footprint - 1.8) * 0.5
-    const railSpecs = [
-      { x: 0, z: footprint / 2, width: footprint - 0.52, depth: 0.14 },
-      { x: -(0.9 + sideSegW * 0.5), z: -footprint / 2, width: sideSegW, depth: 0.14 },
-      { x: 0.9 + sideSegW * 0.5, z: -footprint / 2, width: sideSegW, depth: 0.14 },
-      { x: -footprint / 2, z: 0, width: 0.14, depth: footprint - 0.52 },
-      { x: footprint / 2, z: 0, width: 0.14, depth: footprint - 0.52 },
+    // 3. Solid chest-high wooden sniper parapet (1.06m tall + steel coping; 1.8m open doorway at -Z)
+    const railH = 1.06
+    const sideSegW = (6.0 - 1.8) * 0.5 // 2.1m each side of doorway
+    const parapetSpecs = [
+      { x: 0, z: half, w: 6.46, d: 0.22 },
+      { x: -(0.9 + sideSegW * 0.5), z: -half, w: sideSegW, d: 0.22 },
+      { x: 0.9 + sideSegW * 0.5, z: -half, w: sideSegW, d: 0.22 },
+      { x: -half, z: 0, w: 0.22, d: 5.78 },
+      { x: half, z: 0, w: 0.22, d: 5.78 },
     ]
-    for (const r of railSpecs) {
+    for (const r of parapetSpecs) {
       woodParts.push(
-        this.bakedWorldUvBox(
-          'towerRail',
-          r.width,
-          railH,
-          r.depth,
-          origin.x + r.x,
-          groundY + platformHeight + 0.21 + railH / 2,
-          origin.z + r.z,
+        this.bakedWorldUvBox('towerParapet', r.w, railH, r.d, origin.x + r.x, groundY + deckY + railH * 0.5, origin.z + r.z),
+      )
+      steelParts.push(
+        this.bakedBox('towerCap', r.w + (r.w > r.d ? 0 : 0.06), 0.08, r.d + (r.d >= r.w ? 0 : 0.06), origin.x + r.x, groundY + deckY + railH + 0.04, origin.z + r.z),
+      )
+    }
+
+    // 4. Corner roof posts + pitched military canopy roof (protects against sky/rain, clean silhouette)
+    const eaveY = deckY + 2.85
+    const ridgeY = eaveY + 1.15
+    for (const sx of [-half, half]) {
+      for (const sz of [-half, half]) {
+        woodParts.push(
+          this.bakedWorldUvBox('towerRoofPost', 0.24, eaveY - (deckY + railH + 0.08) + 0.14, 0.24, origin.x + sx, groundY + (eaveY + deckY + railH + 0.1) * 0.5, origin.z + sz),
+        )
+      }
+    }
+    const halfSpan = 3.55
+    const roofRise = ridgeY - eaveY
+    const rAng = Math.atan2(roofRise, halfSpan)
+    const rSlopeLen = Math.hypot(halfSpan, roofRise) + 0.16
+    const midRoofY = groundY + (eaveY + ridgeY) * 0.5
+    const roofDepth = 7.0
+    const addRoofSlope = (sign: number): void => {
+      const m = MeshBuilder.CreateBox('towerRoofSlope', { width: rSlopeLen, height: 0.16, depth: roofDepth }, this.scene)
+      this.applyBoxWorldUvs(m, rSlopeLen, 0.16, roofDepth, 0.4)
+      m.bakeTransformIntoVertices(
+        Matrix.Compose(
+          Vector3.One(),
+          Quaternion.FromEulerAngles(0, 0, -sign * rAng),
+          new Vector3(origin.x + sign * (halfSpan * 0.5), midRoofY, origin.z),
         ),
       )
+      woodParts.push(m)
     }
-
-    // Climbable wooden stairs + top landing + iron handrails leading up to the -Z opening
-    woodParts.push(
-      this.bakedWorldUvBox(
-        'towerStairLanding',
-        2.0,
-        0.34,
-        1.3,
-        origin.x,
-        groundY + platformHeight + 0.03,
-        origin.z - footprint * 0.5 - 0.98,
-      ),
+    addRoofSlope(1)
+    addRoofSlope(-1)
+    steelParts.push(
+      this.bakedBox('towerRidgeCap', 0.36, 0.18, roofDepth + 0.08, origin.x, groundY + ridgeY + 0.02, origin.z),
     )
 
-    const stepCount = 22
-    const zStart = origin.z - footprint * 0.5 - 8.6
-    const zEnd = origin.z - footprint * 0.5 - 1.64
-    for (let i = 0; i < stepCount; i++) {
-      const t = (i + 1) / stepCount
-      const stepY = groundY + (platformHeight + 0.2) * t
-      const stepZ = zStart + (zEnd - zStart) * t
+    // 5. Real grounded wooden staircase (-Z courtyard side, slope = 6.6 / 8.0 = 0.825 << 1.20)
+    //    Solid sloped carriage ramp (walk smoothly WITHOUT jumping) + crisp treads + SOLID side guards!
+    const topLandingD = 1.6
+    const topLandingZ = origin.z - half - topLandingD * 0.5
+    woodParts.push(
+      this.bakedWorldUvBox('towerTopLanding', 2.2, 0.32, topLandingD + 0.08, origin.x, groundY + deckY - 0.16, topLandingZ),
+    )
+    // Two deep timber support legs under top landing
+    for (const side of [-0.94, 0.94]) {
       woodParts.push(
-        this.bakedWorldUvBox(`towerStep_${i}`, 1.72, 0.22, 0.38, origin.x, stepY - 0.11, stepZ),
+        this.bakedWorldUvBox('towerLandPost', 0.24, deckY + 2.0, 0.24, origin.x + side, groundY + (deckY - 2.2) * 0.5, origin.z - half - topLandingD + 0.16),
+      )
+      // SOLID waist-high side guard panel + top steel cap on top landing
+      woodParts.push(
+        this.bakedWorldUvBox('towerLandGuard', 0.16, 0.96, topLandingD + 0.04, origin.x + side * 1.06, groundY + deckY + 0.48, topLandingZ),
+      )
+      steelParts.push(
+        this.bakedBox('towerLandRail', 0.2, 0.08, topLandingD + 0.12, origin.x + side * 1.06, groundY + deckY + 1.0, topLandingZ),
       )
     }
 
-    const slopeDz = zEnd - zStart
-    const slopeDy = platformHeight + 0.2
-    const slopeLen = Math.hypot(slopeDz, slopeDy)
-    const slopeAngle = Math.atan2(slopeDy, slopeDz)
-    const midY = groundY + slopeDy * 0.5 + 0.95
+    const zStart = origin.z - half - topLandingD - 8.0 // gentle 8.0m horizontal run
+    const zEnd = origin.z - half - topLandingD
+    const dy = deckY
+    const dz = zEnd - zStart
+    const slopeLen = Math.hypot(dz, dy)
+    const slopeAng = Math.atan2(dy, Math.abs(dz))
     const midZ = (zStart + zEnd) * 0.5
-    for (const side of [-0.9, 0.9]) {
-      const handrail = MeshBuilder.CreateBox('towerHandrail', { width: 0.08, height: 0.08, depth: slopeLen + 0.3 }, this.scene)
+    const midY = groundY + dy * 0.5
+    const plateT = 0.2
+    const cosP = Math.cos(slopeAng)
+    const sinP = Math.sin(slopeAng)
+
+    // Solid walkable ground entry pad (deeply buried so zero floating gap)
+    woodParts.push(
+      this.bakedWorldUvBox('towerGroundPad', 2.2, 1.8, 1.6, origin.x, groundY - 0.88, zStart - 0.7),
+    )
+
+    // Solid sloped carriage ramp underneath steps (pickable -> smooth walking!)
+    const ramp = MeshBuilder.CreateBox('towerStairRamp', { width: 2.04, height: plateT, depth: slopeLen + 0.2 }, this.scene)
+    this.applyBoxWorldUvs(ramp, 2.04, plateT, slopeLen + 0.2, 0.5)
+    ramp.bakeTransformIntoVertices(
+      Matrix.Compose(
+        Vector3.One(),
+        Quaternion.FromEulerAngles(-slopeAng, 0, 0),
+        new Vector3(origin.x, midY - plateT * 0.5 * cosP, midZ + plateT * 0.5 * sinP),
+      ),
+    )
+    woodParts.push(ramp)
+
+    // Crisp horizontal wooden step treads (merged into NON-pickable watchtowerWoodSteps!)
+    const stepCount = 20
+    const treadDepth = Math.abs(dz) / stepCount + 0.05
+    for (let i = 1; i <= stepCount; i++) {
+      const t = i / stepCount
+      const sy = groundY + dy * t
+      const sz = zStart + dz * t - (Math.abs(dz) / stepCount) * 0.5
+      stepParts.push(
+        this.bakedWorldUvBox(`towerStep_${i}`, 1.84, 0.09, treadDepth, origin.x, sy - 0.045, sz),
+      )
+    }
+
+    // Dual heavy timber stringers, vertical posts, SOLID waist-high side guards & steel top handrails
+    for (const side of [-1.0, 1.0]) {
+      const stringer = MeshBuilder.CreateBox('towerStringer', { width: 0.14, height: 0.28, depth: slopeLen + 0.26 }, this.scene)
+      this.applyBoxWorldUvs(stringer, 0.14, 0.28, slopeLen + 0.26, 0.5)
+      stringer.bakeTransformIntoVertices(
+        Matrix.Compose(
+          Vector3.One(),
+          Quaternion.FromEulerAngles(-slopeAng, 0, 0),
+          new Vector3(origin.x + side, midY - 0.08, midZ),
+        ),
+      )
+      woodParts.push(stringer)
+
+      // Solid waist-high side guard panel (100% stops running pass-through!)
+      const guard = MeshBuilder.CreateBox('towerStairGuard', { width: 0.14, height: 0.94, depth: slopeLen + 0.2 }, this.scene)
+      this.applyBoxWorldUvs(guard, 0.14, 0.94, slopeLen + 0.2, 0.5)
+      guard.bakeTransformIntoVertices(
+        Matrix.Compose(
+          Vector3.One(),
+          Quaternion.FromEulerAngles(-slopeAng, 0, 0),
+          new Vector3(origin.x + side, midY + 0.51, midZ),
+        ),
+      )
+      woodParts.push(guard)
+
+      // Top steel coping handrail
+      const handrail = MeshBuilder.CreateBox('towerHandrail', { width: 0.18, height: 0.08, depth: slopeLen + 0.28 }, this.scene)
       handrail.bakeTransformIntoVertices(
         Matrix.Compose(
           Vector3.One(),
-          Quaternion.FromEulerAngles(-slopeAngle, 0, 0),
-          new Vector3(origin.x + side, midY, midZ),
+          Quaternion.FromEulerAngles(-slopeAng, 0, 0),
+          new Vector3(origin.x + side, midY + 1.01, midZ),
         ),
       )
       steelParts.push(handrail)
 
-      // End landing side guards so player can't walk off the sides of the top landing
-      steelParts.push(
-        this.bakedBox(
-          'towerTopGuard',
-          0.08,
-          1.0,
-          1.3,
-          origin.x + side,
-          groundY + platformHeight + 0.72,
-          origin.z - footprint * 0.5 - 0.98,
-        ),
-      )
+      // Sturdy vertical posts connecting handrail down to stringer (plus mid support pillars to ground)
+      for (let p = 0; p <= 4; p++) {
+        const pt = p / 4
+        const py = groundY + dy * pt
+        const pz = zStart + dz * pt
+        woodParts.push(
+          this.bakedWorldUvBox('towerStairPost', 0.16, 1.1, 0.16, origin.x + side, py + 0.5, pz),
+        )
+        if (p === 2) {
+          woodParts.push(
+            this.bakedWorldUvBox('towerStairSupport', 0.22, py - groundY + 2.0, 0.22, origin.x + side, groundY + (py - groundY - 2.0) * 0.5, pz),
+          )
+        }
+      }
     }
   }
 
