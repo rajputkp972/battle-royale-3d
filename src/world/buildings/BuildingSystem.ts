@@ -714,12 +714,25 @@ export class BuildingSystem {
         10, 11, 12, 10, 12, 13,
         14, 15, 16, 14, 16, 17,
       ]
+      const uvs = [
+        // Front face (3 verts)
+        0, 0, 1, 0, 0.5, 1,
+        // Back face (3 verts)
+        0, 0, 1, 0, 0.5, 1,
+        // Left slope (4 verts)
+        0, 0, 1, 0, 1, 1, 0, 1,
+        // Right slope (4 verts)
+        0, 0, 1, 0, 1, 1, 0, 1,
+        // Bottom face (4 verts)
+        0, 0, 1, 0, 1, 1, 0, 1,
+      ]
       const normals: number[] = []
       VertexData.ComputeNormals(positions, indices, normals)
       const vd = new VertexData()
       vd.positions = positions
       vd.indices = indices
       vd.normals = normals
+      vd.uvs = uvs
       const m = new Mesh(name, scene)
       vd.applyToMesh(m)
       m.bakeTransformIntoVertices(worldMat)
