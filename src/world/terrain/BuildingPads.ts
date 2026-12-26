@@ -65,8 +65,8 @@ export const BUILDING_PADS: readonly BuildingPad[] = [
   // ---- GLB buildings (positions match BuildingSystem.loadGlbBuildings) ----
   glb('factory', 34, -72, 0),
 
-  glb('tower', 32, 32, -0.78),
-  glb('tower', -32, -32, 2.35),
+  glb('tower', 46, 48, -0.78),
+  glb('tower', -52, -32, 2.35),
   glb('tower', -24, -76, 0.8),
   glb('tower', 362, -42, 0.4),
   glb('tower', 58, 362, -1.57),

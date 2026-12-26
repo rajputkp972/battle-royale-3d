@@ -104,6 +104,18 @@ export class WaterSystem {
     this.oceanMesh.isPickable = false
     this.oceanMesh.freezeWorldMatrix()
 
+    for (const staticMesh of [
+      this.riverMesh,
+      this.riverDepthMesh,
+      this.concreteBanksMesh,
+      this.oceanMesh,
+    ]) {
+      staticMesh.computeWorldMatrix(true)
+      staticMesh.refreshBoundingInfo(true)
+      staticMesh.doNotSyncBoundingInfo = true
+      staticMesh.cullingStrategy = Mesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY
+    }
+
     this.underwaterOverlay = document.createElement('div')
     this.underwaterOverlay.style.cssText =
       'position:fixed;inset:0;pointer-events:none;z-index:12;opacity:0;' +

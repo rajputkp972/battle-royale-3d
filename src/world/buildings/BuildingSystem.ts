@@ -85,8 +85,8 @@ export class BuildingSystem {
   private disposed = false
 
   private readonly watchtowerSpots: WatchtowerSpot[] = [
-    { x: 32, z: 32, rotY: -0.78, targetHeight: 16.37 },
-    { x: -32, z: -32, rotY: 2.35, targetHeight: 16.37 },
+    { x: 46, z: 48, rotY: -0.78, targetHeight: 16.37 },
+    { x: -52, z: -32, rotY: 2.35, targetHeight: 16.37 },
     { x: -24, z: -76, rotY: 0.8, targetHeight: 16.37 },
     { x: 362, z: -42, rotY: 0.4, targetHeight: 16.37 },
     { x: 58, z: 362, rotY: -1.57, targetHeight: 16.37 },
